@@ -68,8 +68,12 @@ function styleExamples(limit = 40) {
   const mine = db.cards.filter(c => !c.ai && (c.q || '').trim() && (c.a || '').trim())
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, limit);
   const notes = aiStyleNotes().trim();
+  const card = c => `<flashcard>\nDOMANDA: ${c.q}\nRISPOSTA: ${c.a}\n</flashcard>`;
   let out = '';
-  if (mine.length) out += mine.map(c => `<flashcard>\nDOMANDA: ${c.q}\nRISPOSTA: ${c.a}\n</flashcard>`).join('\n');
+  // Stile ricavato dalle carte di Notion (stile.js), poi le carte scritte nell'app.
+  if (typeof STYLE_GUIDE !== 'undefined') out += `<come_scrive_le_flashcard>\n${STYLE_GUIDE}\n</come_scrive_le_flashcard>\n\n`;
+  if (typeof STYLE_CARDS !== 'undefined') out += STYLE_CARDS.map(card).join('\n') + '\n';
+  if (mine.length) out += mine.map(card).join('\n');
   if (notes) out += (out ? '\n\n' : '') + `<note_e_esempi_dello_studente>\n${notes}\n</note_e_esempi_dello_studente>`;
   return out;
 }
@@ -170,7 +174,7 @@ async function aiGenerateCards(d, from, to, onStatus) {
     'Crea le flashcard per studiare questo materiale.\n\n' +
     'Regole importanti:\n' +
     '1. Le flashcard devono coprire TUTTE le informazioni del testo, senza dare nulla per scontato: definizioni, elenchi (ogni voce), classificazioni, cause ed effetti, dati, formule, esempi, eccezioni, relazioni tra concetti. Chi studia solo dalle carte deve poter sapere tutto ciò che c\'è nel testo.\n' +
-    '2. Le risposte usano le parole esatte del testo quando possibile; non aggiungere informazioni che il testo non contiene.\n' +
+    '2. Le definizioni usano le parole esatte del testo; il resto è scritto in modo compatto come fa lo studente. Non aggiungere informazioni che il testo non contiene e non perdere numeri, date, fonti ed esempi.\n' +
     '3. Le parole chiave sottolineate dallo studente sono i punti a cui tiene di più: devono comparire tutte.\n' +
     '4. ' + (style ? 'Imita lo stile delle flashcard scritte dallo studente qui sotto: come formula le domande, quanto sono lunghe le risposte, come tratta gli elenchi.' : 'Domande chiare e dirette, una informazione per carta (un elenco può stare in una sola carta).') + '\n' +
     '5. Scrivi in italiano. Per ogni carta indica in "page" il numero della pagina da cui viene' + (d.kind === 'pdf' ? '.' : ' (usa 0).') + '\n' +

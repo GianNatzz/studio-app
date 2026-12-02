@@ -14,6 +14,7 @@ L'utente vuole lavorare **sul file originale**, non su una copia del testo: i PD
 ## Regole sulle flashcard
 - L'utente scrive le flashcard a mano (per insegnare il suo stile) e ora può anche generarle con "✨ Genera con AI" (`ai.js`, Claude via API dal browser, chiave in ⚙︎ Impostazioni, localStorage `studio-api-key`; esempi di stile extra in `studio-style-examples`). Le carte generate hanno `ai: true` e non vengono usate come esempi di stile.
 - "✂️ Ritaglia la risposta dal PDF": trascrive le parole esatte del riquadro (testo PDF o OCR); con la chiave, l'AI tiene solo la parte coerente con la domanda, e il codice verifica che ogni pezzo sia copiato alla lettera.
+- Lo stile dell'utente è in `stile.js` (ricavato dalle sue flashcard Notion a toggle, pagina "ECONOMIA AZIENDALE" nello spazio Natz's Space): domande brevi spesso doppie, definizioni quasi letterali, resto compresso con = e →, elenchi con esempi, numeri sempre presenti.
 - Le flashcard generate: devono coprire la TOTALITÀ delle informazioni del testo, senza dare nulla per scontato. Prima di proporne, studiare le carte già scritte dall'utente (domanda/risposta, lunghezza, formulazione) e imitarne lo stile.
 
 ## Idee future (non ancora fatte)
