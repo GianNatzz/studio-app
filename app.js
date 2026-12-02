@@ -707,23 +707,26 @@ function tabKeywords(d, $tab) {
   };
 }
 
-function pdfKeywords(d, $tab) {
-  const top = h => Math.min(...h.rects.map(r => r.y));
-  const hs = d.highlights.slice().sort((a, b) => a.page - b.page || top(a) - top(b));
-  let lastPage = 0;
+// Parole chiave del PDF: una sezione per ogni paragrafo, con tutte le sue parole chiave insieme.
+async function pdfKeywords(d, $tab) {
+  $tab.innerHTML = '<div class="empty">Preparo le parole chiave…</div>';
+  const pages = [...new Set(d.highlights.map(h => h.page))].sort((a, b) => a - b);
+  const blocks = [];
+  for (const n of pages) {
+    let paras = [];
+    try { paras = await pdfParagraphs(d, n); } catch (e) { console.error(e); }
+    blocks.push({ n, groups: groupByPara(d.highlights.filter(h => h.page === n), paras) });
+  }
+  const total = blocks.reduce((t, b) => t + b.groups.length, 0);
   $tab.innerHTML = `
-    <p class="muted small">Rileggi le parole chiave e prova a ricordare i concetti. Tocca "vai" per tornare al punto esatto del PDF.</p>
-    ${hs.map(h => {
-      const head = h.page !== lastPage ? `<h2>Pagina ${h.page}</h2>` : '';
-      lastPage = h.page;
-      return `${head}<div class="card kw-row" style="padding:12px">
-        <div class="grow">
-          ${h.text ? `<span class="keyword">${esc(h.text)}</span>` : ''}
-          ${h.zone ? `<img class="thumb" data-thumb="${h.id}" alt="Zona evidenziata a pagina ${h.page}">` : ''}
-        </div>
-        <a class="small" href="#/doc/${d.id}/testo/${h.page}/${h.id}">vai →</a>
-      </div>`;
-    }).join('')}`;
+    <p class="muted small">Rileggi le parole chiave di ogni paragrafo e prova a ricordare i concetti. Tocca "vai" per tornare al punto esatto del PDF.</p>
+    <p class="muted small">${d.highlights.length} parole chiave in ${total} paragraf${total === 1 ? 'o' : 'i'}.</p>
+    ${blocks.map(b => `<h2>Pagina ${b.n}</h2>
+      ${b.groups.map(g => `<div class="card kw-para">
+        <div class="kw-para-words">${g.hs.filter(h => h.text && !h.zone).map(h => `<span class="keyword">${esc(h.text)}</span>`).join('')}</div>
+        ${g.hs.filter(h => h.zone).map(h => `<img class="thumb" data-thumb="${h.id}" alt="Zona evidenziata a pagina ${b.n}">`).join('')}
+        <a class="small kw-go" href="#/doc/${d.id}/testo/${b.n}/${g.hs[0].id}">vai →</a>
+      </div>`).join('')}`).join('')}`;
   $tab.querySelectorAll('[data-thumb]').forEach(async img => {
     const src = await IDB.get(`thumb:${d.id}:${img.dataset.thumb}`);
     if (src) img.src = src; else img.remove();

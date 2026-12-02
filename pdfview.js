@@ -220,6 +220,7 @@ function addOcrButton(d, div, canvas, tl, opts) {
     try {
       const words = await ocrCanvas(canvas, s => { b.textContent = s; });
       await IDB.set(`ocr:${d.id}:${div.dataset.page}`, words);
+      paraCache.delete(d.id + ':' + div.dataset.page);
       buildOcrLayer(tl, words, div);
       b.remove();
       opts.onChange && opts.onChange();
@@ -252,12 +253,9 @@ function drawHighlights(d, div, focusId) {
 
 /* ---------- Parole chiave accanto a ogni paragrafo ---------- */
 // Trovo i paragrafi della pagina guardando le righe del testo: uno spazio più grande del solito = paragrafo nuovo.
-function pageParas(div) {
-  if (div._paras) return div._paras;
-  const box = div.getBoundingClientRect();
-  if (!box.height) return [];
-  const rs = [...div.querySelectorAll('.textLayer span')].filter(s => s.textContent.trim())
-    .map(s => normRect(s.getBoundingClientRect(), box)).filter(r => r.h > 0 && r.h < 0.08).sort((a, b) => a.y - b.y);
+// rs: rettangoli delle parole (x, y, w, h in proporzione alla pagina).
+function parasFromRects(rs) {
+  rs = rs.filter(r => r.h > 0 && r.h < 0.08).sort((a, b) => a.y - b.y);
   const lines = [];
   for (const r of rs) {
     const l = lines.find(l => Math.abs(l.y + l.h / 2 - (r.y + r.h / 2)) < Math.min(l.h, r.h) * 0.5);
@@ -275,7 +273,41 @@ function pageParas(div) {
     if (gaps[i] > mg + lh * 0.45) paras.push({ top: l.y, bottom: l.y + l.h });
     else paras[paras.length - 1].bottom = Math.max(paras[paras.length - 1].bottom, l.y + l.h);
   });
-  return (div._paras = paras);
+  return paras;
+}
+
+// Paragrafi di una pagina del PDF (dal testo del PDF, o dal riconoscimento per le pagine scansionate). Li calcolo una volta sola.
+const paraCache = new Map();
+async function pdfParagraphs(d, n) {
+  const key = d.id + ':' + n;
+  if (paraCache.has(key)) return paraCache.get(key);
+  const page = await (await getPdf(d.id)).getPage(n);
+  const vp = page.getViewport({ scale: 1 });
+  const tc = await page.getTextContent();
+  let rs = tc.items.filter(i => i.str && i.str.trim()).map(i => {
+    const [x, y] = vp.convertToViewportPoint(i.transform[4], i.transform[5]);
+    const fh = Math.hypot(i.transform[2], i.transform[3]) || i.height;
+    return { x: x / vp.width, y: (y - fh) / vp.height, w: i.width / vp.width, h: fh / vp.height };
+  });
+  if (!rs.length) rs = (await IDB.get(`ocr:${d.id}:${n}`)) || [];
+  const paras = parasFromRects(rs);
+  paraCache.set(key, paras);
+  return paras;
+}
+
+// Divido le sottolineature di una pagina per paragrafo (in ordine di lettura).
+function groupByPara(hs, paras) {
+  const first = h => h.rects.reduce((a, b) => (b.y < a.y ? b : a));
+  const groups = new Map();
+  for (const h of hs) {
+    const r0 = first(h), cy = r0.y + Math.min(r0.h, 0.03) / 2;
+    const pi = paras.findIndex(p => cy >= p.top - 0.006 && cy <= p.bottom + 0.006);
+    const key = pi >= 0 ? 'p' + pi : 'h' + h.id;
+    if (!groups.has(key)) groups.set(key, { top: pi >= 0 ? paras[pi].top : r0.y, hs: [] });
+    groups.get(key).hs.push(h);
+  }
+  const pos = h => { const r = first(h); return r.y * 10 + r.x; };
+  return [...groups.values()].sort((a, b) => a.top - b.top).map(g => (g.hs.sort((a, b) => pos(a) - pos(b)), g));
 }
 
 function drawKeyNotes(d, div) {
@@ -286,22 +318,13 @@ function drawKeyNotes(d, div) {
   const n = Number(div.dataset.page);
   const hs = d.highlights.filter(h => h.page === n && h.rects.length);
   if (!hs.length) return;
-  const paras = pageParas(div);
-  const groups = new Map();
-  for (const h of hs) {
-    const r0 = h.rects.reduce((a, b) => (b.y < a.y ? b : a));
-    const cy = r0.y + Math.min(r0.h, 0.03) / 2;
-    const pi = paras.findIndex(p => cy >= p.top - 0.004 && cy <= p.bottom + 0.004);
-    const key = pi >= 0 ? 'p' + pi : 'h' + h.id;
-    if (!groups.has(key)) groups.set(key, { top: pi >= 0 ? paras[pi].top : r0.y, hs: [] });
-    groups.get(key).hs.push(h);
-  }
-  const pos = h => { const r = h.rects.reduce((a, b) => (b.y < a.y ? b : a)); return r.y * 10 + r.x; };
+  const key = d.id + ':' + n;
+  if (!paraCache.has(key)) { pdfParagraphs(d, n).then(() => drawKeyNotes(d, div)).catch(console.error); return; }
+  const groups = groupByPara(hs, paraCache.get(key));
   const cut = (t, m) => (t.length > m ? t.slice(0, m - 1).trimEnd() + '…' : t);
   const layer = document.createElement('div');
   layer.className = 'kw-layer';
-  [...groups.values()].sort((a, b) => a.top - b.top).forEach(g => {
-    g.hs.sort((a, b) => pos(a) - pos(b));
+  groups.forEach(g => {
     const note = document.createElement('div');
     note.className = 'kw-note';
     note.style.top = (g.top * 100) + '%';

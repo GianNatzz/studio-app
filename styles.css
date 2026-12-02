@@ -218,6 +218,10 @@ details > summary { cursor: pointer; }
 
 /* Parole chiave del PDF */
 .kw-row { display: flex; gap: 12px; align-items: center; }
+.kw-para { position: relative; padding: 12px 56px 12px 12px; }
+.kw-para-words { display: flex; flex-wrap: wrap; gap: 6px; }
+.kw-para .thumb { margin-top: 8px; }
+.kw-go { position: absolute; right: 12px; top: 12px; }
 .kw-row .grow { flex: 1; min-width: 0; }
 .thumb { display: block; max-width: 100%; max-height: 160px; border-radius: 6px; margin-top: 6px; border: 1px solid var(--line); }
 
