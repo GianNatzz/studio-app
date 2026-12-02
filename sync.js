@@ -48,6 +48,7 @@ function scheduleSync(delay = 2500) {
 async function syncNow() {
   if (!syncUser) { setSync('off'); return; }
   if (!navigator.onLine) { setSync('offline'); return; }
+  try { await sbClient(); } catch (e) { setSync('offline'); return; }
   if (syncing) { syncAgain = true; return; }
   syncing = true;
   setSync('syncing');
@@ -133,6 +134,7 @@ function syncErrorText(e) {
 
 /* ---------- Riquadro in Impostazioni ---------- */
 function syncCardHtml() {
+  if (!syncReady && !syncUser) return `<div class="card" id="sync-card"><p class="small muted" style="margin:0">☁︎ Controllo l'accesso…</p></div>`;
   return `
     <div class="card" id="sync-card">
       <h2 style="margin-top:0">☁︎ Sincronizzazione (Mac, tablet, telefono)</h2>
@@ -163,7 +165,8 @@ function wireSyncCard() {
   const out = document.getElementById('sync-out');
   if (out) out.onclick = async () => {
     if (!confirm('Uscire? I dati restano su questo dispositivo, ma non si sincronizzano più finché non rientri.')) return;
-    await sb.auth.signOut();
+    try { const c = await sbClient(); await c.auth.signOut({ scope: 'local' }); } catch (e) { /* offline: tolgo solo l'accesso salvato */ }
+    try { localStorage.removeItem(SB_SESSION); } catch (e) { /* ok */ }
     syncUser = null; setSync('off'); viewSettings();
   };
   const $msg = document.getElementById('sy-msg');
@@ -197,18 +200,30 @@ function wireSyncCard() {
 }
 
 /* ---------- Avvio ---------- */
+// L'accesso salvato su questo dispositivo (resta finché non premi "Esci").
+const SB_SESSION = 'sb-' + new URL(SB_URL).hostname.split('.')[0] + '-auth-token';
+function savedUser() {
+  try { const s = JSON.parse(localStorage.getItem(SB_SESSION) || 'null'); return s && s.user ? s.user : null; }
+  catch (e) { return null; }
+}
+let syncReady = false;
+
 async function initSync() {
+  syncUser = savedUser();             // così risulti collegato subito, anche offline
+  if (syncUser) setSync(navigator.onLine ? 'syncing' : 'offline');
   try {
     const client = await sbClient();
     const { data } = await client.auth.getSession();
-    syncUser = data.session ? data.session.user : null;
+    if (data.session) syncUser = data.session.user;
+    else if (navigator.onLine) syncUser = null; // senza internet tengo l'accesso salvato
     client.auth.onAuthStateChange((event, session) => {
-      syncUser = session ? session.user : null;
-      if (!syncUser) setSync('off');
+      if (session) syncUser = session.user;
+      else if (event === 'SIGNED_OUT') { syncUser = null; setSync('off'); }
     });
   } catch (e) {
-    console.warn('Sincronizzazione non disponibile:', e.message);
+    console.warn('Sincronizzazione non disponibile per ora:', e.message);
   }
+  syncReady = true;
   if (location.hash.startsWith('#/impostazioni')) viewSettings(); // la pagina è stata disegnata prima che questo file fosse pronto
   // Questi controlli valgono anche se accedi più tardi (syncNow non fa nulla senza accesso).
   window.addEventListener('online', () => syncNow());
