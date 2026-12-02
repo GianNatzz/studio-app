@@ -135,9 +135,10 @@ async function cleanOrphanFiles() {
   try {
     const docs = new Set(db.docs.map(d => d.id));
     const hls = new Set(db.docs.flatMap(d => d.highlights.map(h => h.id)).filter(Boolean));
+    const imgs = new Set(db.cards.flatMap(c => [...(c.qImgs || []), ...(c.aImgs || [])]));
     for (const k of await IDB.keys()) {
       const [type, docId, extra] = String(k).split(':');
-      if (!docs.has(docId) || (type === 'thumb' && !hls.has(extra))) await IDB.del(k);
+      if (!docs.has(docId) || (type === 'thumb' && !hls.has(extra)) || (type === 'img' && !imgs.has(extra))) await IDB.del(k);
     }
   } catch (e) { console.error(e); }
 }
@@ -145,6 +146,8 @@ async function cleanOrphanFiles() {
 /* ---------- Router ---------- */
 function route() {
   hideHighlightBtn();
+  reviewKeys = null;
+  closeModal();
   const [view, id, tab, extra, extra2] = location.hash.replace(/^#\/?/, '').split('/');
   updateNav();
   $app.classList.toggle('wide', view === 'doc');
@@ -152,6 +155,7 @@ function route() {
   if (view === 'doc' && doc(id)) return viewDoc(id, tab || 'testo', extra, extra2);
   if (view === 'ripasso') return viewReview(id, tab);
   if (view === 'backup') return viewBackup();
+  if (view === 'calendario') return viewCalendar();
   return viewHome();
 }
 window.addEventListener('hashchange', route);
@@ -168,6 +172,7 @@ function viewHome() {
         <span class="big">${due}</span>
         <button class="primary" id="start" ${due ? '' : 'disabled'}>Inizia ripasso</button>
       </div>
+      <a href="#/calendario" class="cal-link">📅 Calendario dei prossimi ripassi →</a>
     </div>
     <h2>Materie</h2>
     ${subjects.length ? `<ul class="list">${subjects.map(s => {
@@ -550,86 +555,6 @@ function pdfKeywords(d, $tab) {
   });
 }
 
-function cardStatus(c) {
-  if (!c.due) return 'Completata ✓';
-  return `Prossimo ripasso: ${prettyDate(c.due)} · fase ${c.step + 1}/5 (${STEP_LABELS[c.step]})`;
-}
-
-function tabCards(d, $tab, editingId) {
-  const cards = cardsOfDoc(d.id).sort((a, b) => a.createdAt - b.createdAt);
-  const editing = editingId && db.cards.find(c => c.id === editingId);
-  const keepRef = $tab.querySelector('#ref-doc');
-  $tab.innerHTML = `
-    <div class="cards-layout">
-      <div class="ref-col">
-        <div class="ref-head muted small">Il documento, da tenere sott'occhio mentre scrivi</div>
-        <div id="ref-slot"></div>
-      </div>
-      <div class="cards-col">
-        <div class="card">
-          <form id="card-form">
-            <label for="q">${editing ? 'Modifica domanda' : 'Domanda'}</label>
-            <textarea id="q" name="q" required>${editing ? esc(editing.q) : ''}</textarea>
-            <label for="a">Risposta</label>
-            <textarea id="a" name="a" required>${editing ? esc(editing.a) : ''}</textarea>
-            <div class="row" style="margin-top:12px">
-              <button class="primary">${editing ? 'Salva modifiche' : 'Aggiungi flashcard'}</button>
-              ${editing ? '<button type="button" id="cancel">Annulla</button>' : ''}
-            </div>
-          </form>
-        </div>
-        ${cards.length ? cards.map(c => `
-          <div class="card">
-            <div class="fc-q">${esc(c.q)}</div>
-            <div class="fc-a">${esc(c.a)}</div>
-            <div class="fc-meta">${cardStatus(c)}</div>
-            <div class="row" style="margin-top:6px">
-              <button class="link" data-edit="${c.id}">Modifica</button>
-              <button class="link danger" data-del="${c.id}">Elimina</button>
-            </div>
-          </div>`).join('') : `<div class="empty">Nessuna flashcard ancora. Scrivi la prima qui sopra.</div>`}
-      </div>
-    </div>`;
-  // Il documento di riferimento resta aperto (e alla stessa posizione) mentre aggiungi carte.
-  const slot = document.getElementById('ref-slot');
-  if (keepRef) slot.replaceWith(keepRef);
-  else {
-    const ref = document.createElement('div');
-    ref.id = 'ref-doc';
-    ref.className = 'ref-doc';
-    slot.replaceWith(ref);
-    if (d.kind === 'pdf') mountPdfViewer(d, ref, {});
-    else { ref.classList.add('reading'); if (d.kind === 'word') ref.classList.add('word-doc'); fillReading(d, ref); }
-  }
-
-  const f = document.getElementById('card-form');
-  f.onsubmit = e => {
-    e.preventDefault();
-    const q = f.q.value.trim(), a = f.a.value.trim();
-    if (!q || !a) return;
-    if (editing) { editing.q = q; editing.a = a; }
-    else db.cards.push({ id: uid(), docId: d.id, q, a, created: todayStr(), createdAt: Date.now(), step: 0, due: todayStr(), history: [] });
-    save();
-    const tabA = document.querySelector(`.tabs a[href="#/doc/${d.id}/flashcard"]`);
-    if (tabA) tabA.textContent = `Flashcard (${cardsOfDoc(d.id).length})`;
-    tabCards(d, $tab);
-    if (!editing) document.getElementById('q').focus();
-  };
-  const cancel = document.getElementById('cancel');
-  if (cancel) cancel.onclick = () => tabCards(d, $tab);
-  $tab.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
-    tabCards(d, $tab, b.dataset.edit);
-    document.getElementById('card-form').scrollIntoView({ block: 'center' });
-  });
-  $tab.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
-    if (!confirm('Eliminare questa flashcard?')) return;
-    db.cards = db.cards.filter(c => c.id !== b.dataset.del);
-    save(); tabCards(d, $tab);
-    const tabA = document.querySelector(`.tabs a[href="#/doc/${d.id}/flashcard"]`);
-    if (tabA) tabA.textContent = `Flashcard (${cardsOfDoc(d.id).length})`;
-  });
-}
-
 function tabEdit(d, $tab) {
   const isText = d.kind === 'text';
   $tab.innerHTML = `
@@ -669,7 +594,251 @@ function tabEdit(d, $tab) {
   };
 }
 
+/* ---------- Immagini delle flashcard ---------- */
+const imgKey = (docId, id) => `img:${docId}:${id}`;
+async function saveCardImage(docId, dataUrl) {
+  const id = uid();
+  await IDB.set(imgKey(docId, id), dataUrl);
+  return id;
+}
+function fileToDataUrl(file, maxW = 1600) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(1, maxW / img.naturalWidth);
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.naturalWidth * s));
+      c.height = Math.max(1, Math.round(img.naturalHeight * s));
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      res(c.toDataURL('image/jpeg', 0.88));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('immagine non valida')); };
+    img.src = url;
+  });
+}
+const imgsHtml = (docId, ids) => (ids || []).length
+  ? `<div class="card-imgs">${ids.map(id => `<img class="card-img" data-img="${imgKey(docId, id)}" alt="Immagine della flashcard">`).join('')}</div>` : '';
+function hydrateImgs(root) {
+  root.querySelectorAll('img[data-img]:not([src])').forEach(async img => {
+    const src = await IDB.get(img.dataset.img);
+    if (src) img.src = src; else img.remove();
+  });
+}
+// Clic su un'immagine di una flashcard: la apro grande.
+document.addEventListener('click', e => {
+  const img = e.target.closest('img.card-img');
+  if (img && img.src && !img.closest('.modal')) openModal(m => { m.innerHTML = `<img src="${img.src}" class="zoom-img" alt="">`; });
+});
+
+/* ---------- Finestra sovrapposta (immagine grande, documento durante il ripasso) ---------- */
+function openModal(fill, title = '') {
+  closeModal();
+  const o = document.createElement('div');
+  o.className = 'modal'; o.id = 'modal';
+  o.innerHTML = `<div class="modal-box"><div class="modal-head"><b>${esc(title)}</b>
+    <button type="button" class="link" id="modal-x">✕ Chiudi</button></div><div class="modal-body"></div></div>`;
+  document.body.appendChild(o);
+  o.addEventListener('click', e => { if (e.target === o) closeModal(); });
+  o.querySelector('#modal-x').onclick = closeModal;
+  fill(o.querySelector('.modal-body'));
+}
+function closeModal() { const m = document.getElementById('modal'); if (m) m.remove(); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+// Apre il documento della carta (alla pagina giusta, se è un PDF) sopra la schermata attuale.
+function openDocModal(d, page) {
+  openModal(async body => {
+    if (d.kind === 'pdf') await mountPdfViewer(d, body, { focusPage: page || 1 });
+    else { body.classList.add('reading'); if (d.kind === 'word') body.classList.add('word-doc'); fillReading(d, body); }
+  }, d.title + (d.kind === 'pdf' && page ? ` · pagina ${page}` : ''));
+}
+
+/* ---------- Flashcard di un documento ---------- */
+function cardStatus(c) {
+  if (!c.due) return 'Completata ✓';
+  return `Prossimo ripasso: ${prettyDate(c.due)} · fase ${c.step + 1}/5 (${STEP_LABELS[c.step]})`;
+}
+
+let cardDraft = null;   // immagini della carta che stai scrivendo: { docId, editingId, q: [], a: [], page }
+let cropTarget = null;  // 'q' o 'a' mentre ritagli dal PDF
+let refViewer = null;   // il PDF accanto alle flashcard
+
+function tabCards(d, $tab, editingId) {
+  const cards = cardsOfDoc(d.id).sort((a, b) => a.createdAt - b.createdAt);
+  const editing = editingId && db.cards.find(c => c.id === editingId);
+  if (!cardDraft || cardDraft.docId !== d.id || cardDraft.editingId !== (editingId || null)) {
+    cardDraft = { docId: d.id, editingId: editingId || null, q: editing ? [...(editing.qImgs || [])] : [], a: editing ? [...(editing.aImgs || [])] : [], page: editing ? editing.page : null };
+  }
+  cropTarget = null;
+  const isPdf = d.kind === 'pdf';
+  const tools = t => `
+    <div class="row img-tools">
+      ${isPdf ? `<button type="button" data-crop="${t}">✂️ Ritaglia dal PDF</button>` : ''}
+      <label class="btn">🖼 Aggiungi immagine<input type="file" accept="image/*" data-file="${t}" hidden></label>
+    </div>
+    <div class="draft-imgs" id="imgs-${t}"></div>`;
+  const keepRef = $tab.querySelector('#ref-doc');
+  $tab.innerHTML = `
+    <div class="cards-layout">
+      <div class="ref-col">
+        <div class="ref-head muted small" id="ref-head">Il documento, da tenere sott'occhio mentre scrivi</div>
+        <div id="ref-slot"></div>
+      </div>
+      <div class="cards-col">
+        <div class="card">
+          <form id="card-form">
+            <label for="q">${editing ? 'Modifica domanda' : 'Domanda'}</label>
+            <textarea id="q" name="q" placeholder="Scrivi la domanda… (puoi anche incollare un'immagine)">${editing ? esc(editing.q) : ''}</textarea>
+            ${tools('q')}
+            <label for="a">Risposta</label>
+            <textarea id="a" name="a" placeholder="Scrivi la risposta…">${editing ? esc(editing.a) : ''}</textarea>
+            ${tools('a')}
+            <p class="form-err small" id="form-err"></p>
+            <div class="row" style="margin-top:12px">
+              <button class="primary">${editing ? 'Salva modifiche' : 'Aggiungi flashcard'}</button>
+              ${editing ? '<button type="button" id="cancel">Annulla</button>' : ''}
+            </div>
+          </form>
+        </div>
+        ${cards.length ? cards.map(c => `
+          <div class="card">
+            <div class="fc-q">${esc(c.q)}</div>${imgsHtml(d.id, c.qImgs)}
+            <div class="fc-a">${esc(c.a)}</div>${imgsHtml(d.id, c.aImgs)}
+            <div class="fc-meta">${cardStatus(c)}${c.page ? ` · p. ${c.page}` : ''}</div>
+            <div class="row" style="margin-top:6px">
+              <button class="link" data-edit="${c.id}">Modifica</button>
+              <button class="link danger" data-del="${c.id}">Elimina</button>
+            </div>
+          </div>`).join('') : `<div class="empty">Nessuna flashcard ancora. Scrivi la prima qui sopra.</div>`}
+      </div>
+    </div>`;
+  hydrateImgs($tab);
+
+  // Il documento di riferimento resta aperto (e alla stessa posizione) mentre aggiungi carte.
+  const slot = document.getElementById('ref-slot');
+  if (keepRef) slot.replaceWith(keepRef);
+  else {
+    const ref = document.createElement('div');
+    ref.id = 'ref-doc';
+    ref.className = 'ref-doc';
+    slot.replaceWith(ref);
+    refViewer = null;
+    if (isPdf) {
+      mountPdfViewer(d, ref, { onCrop: onRefCrop }).then(v => { refViewer = v; });
+    } else { ref.classList.add('reading'); if (d.kind === 'word') ref.classList.add('word-doc'); fillReading(d, ref); }
+  }
+  if (refViewer) refViewer.setZoneMode(false);
+
+  ['q', 'a'].forEach(renderDraftImgs);
+  const f = document.getElementById('card-form');
+
+  $tab.querySelectorAll('[data-crop]').forEach(b => b.onclick = () => startCrop(b.dataset.crop));
+  $tab.querySelectorAll('[data-file]').forEach(inp => inp.onchange = async () => {
+    const file = inp.files[0];
+    inp.value = '';
+    if (file) await addDraftImage(inp.dataset.file, await fileToDataUrl(file));
+  });
+  ['q', 'a'].forEach(t => {
+    f[t].addEventListener('paste', async e => {
+      const item = [...(e.clipboardData ? e.clipboardData.items : [])].find(i => i.type.startsWith('image/'));
+      if (!item) return;
+      e.preventDefault();
+      await addDraftImage(t, await fileToDataUrl(item.getAsFile()));
+    });
+  });
+
+  f.onsubmit = e => {
+    e.preventDefault();
+    const q = f.q.value.trim(), a = f.a.value.trim();
+    const $err = document.getElementById('form-err');
+    if (!q && !cardDraft.q.length) { $err.textContent = 'Scrivi la domanda (o aggiungi un\'immagine).'; return; }
+    if (!a && !cardDraft.a.length) { $err.textContent = 'Scrivi la risposta (o aggiungi un\'immagine).'; return; }
+    const page = isPdf ? (cardDraft.page || (refViewer ? refViewer.currentPage() : null)) : null;
+    if (editing) Object.assign(editing, { q, a, qImgs: cardDraft.q, aImgs: cardDraft.a, page: cardDraft.page || editing.page || page });
+    else db.cards.push({ id: uid(), docId: d.id, q, a, qImgs: cardDraft.q, aImgs: cardDraft.a, page, created: todayStr(), createdAt: Date.now(), step: 0, due: todayStr(), history: [] });
+    cardDraft = null;
+    save();
+    updateCardsTabCount(d);
+    tabCards(d, $tab);
+    if (!editing) document.getElementById('q').focus();
+  };
+  const cancel = document.getElementById('cancel');
+  if (cancel) cancel.onclick = () => { cardDraft = null; tabCards(d, $tab); };
+  $tab.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
+    tabCards(d, $tab, b.dataset.edit);
+    document.getElementById('card-form').scrollIntoView({ block: 'center' });
+  });
+  $tab.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+    db.cards = db.cards.filter(c => c.id !== b.dataset.del);
+    save(); tabCards(d, $tab); updateCardsTabCount(d);
+    toast('Flashcard eliminata · ↶ per annullare');
+  });
+}
+
+function updateCardsTabCount(d) {
+  const tabA = document.querySelector(`.tabs a[href="#/doc/${d.id}/flashcard"]`);
+  if (tabA) tabA.textContent = `Flashcard (${cardsOfDoc(d.id).length})`;
+}
+
+function renderDraftImgs(t) {
+  const box = document.getElementById('imgs-' + t);
+  if (!box || !cardDraft) return;
+  box.innerHTML = cardDraft[t].map(id => `<div class="img-chip">
+      <img class="card-img" data-img="${imgKey(cardDraft.docId, id)}" alt="">
+      <button type="button" class="img-rm" data-rm="${id}" title="Togli immagine">✕</button></div>`).join('');
+  hydrateImgs(box);
+  box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => {
+    cardDraft[t] = cardDraft[t].filter(x => x !== b.dataset.rm);
+    renderDraftImgs(t);
+  });
+}
+
+async function addDraftImage(t, dataUrl) {
+  if (!cardDraft) return;
+  try {
+    const id = await saveCardImage(cardDraft.docId, dataUrl);
+    cardDraft[t].push(id);
+    renderDraftImgs(t);
+  } catch (e) { alert('Non riesco a salvare l\'immagine: ' + e.message); }
+}
+
+function startCrop(t) {
+  const head = document.getElementById('ref-head');
+  if (!refViewer) { toast('Aspetta che il PDF finisca di caricarsi'); return; }
+  cropTarget = t;
+  refViewer.setZoneMode(true);
+  head.innerHTML = `<span class="crop-hint">✂️ Trascina un riquadro sul PDF per metterlo nella <b>${t === 'q' ? 'domanda' : 'risposta'}</b>.</span>
+    <button type="button" class="link" id="crop-cancel">Annulla ritaglio</button>`;
+  document.getElementById('crop-cancel').onclick = stopCrop;
+  document.getElementById('ref-doc').scrollIntoView({ block: 'nearest' });
+}
+function stopCrop() {
+  cropTarget = null;
+  if (refViewer) refViewer.setZoneMode(false);
+  const head = document.getElementById('ref-head');
+  if (head) head.textContent = 'Il documento, da tenere sott\'occhio mentre scrivi';
+}
+async function onRefCrop(canvas, z, page) {
+  if (!cropTarget || !cardDraft) return;
+  const t = cropTarget;
+  stopCrop();
+  cardDraft.page = cardDraft.page || page;
+  await addDraftImage(t, cropThumb(canvas, z, 1600));
+}
+
 /* ---------- Ripasso (ripetizione spaziata) ---------- */
+let reviewKeys = null; // scorciatoie da tastiera attive solo durante il ripasso
+document.addEventListener('keydown', e => {
+  if (!reviewKeys || document.getElementById('modal')) return;
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (reviewKeys(e.key)) e.preventDefault();
+});
+
 function viewReview(scope, scopeId) {
   let filter = null, back = '#/', title = 'Ripasso di oggi';
   if (scope === 'materia' && subject(scopeId)) {
@@ -685,13 +854,17 @@ function viewReview(scope, scopeId) {
 
   function show() {
     if (!queue.length) {
+      reviewKeys = null;
       $app.innerHTML = `
         <a href="${back}" class="small">← Indietro</a>
         <div class="empty">
           <div style="font-size:48px">🎉</div>
           <h1>${total ? 'Ripasso finito!' : 'Niente da ripassare oggi'}</h1>
           ${total ? `<p>${correct} risposte giuste su ${done} tentativi.</p>` : ''}
-          <a class="btn primary" href="#/">Torna alla home</a>
+          <div class="row" style="justify-content:center">
+            <a class="btn primary" href="#/">Torna alla home</a>
+            <a class="btn" href="#/calendario">📅 Prossimi ripassi</a>
+          </div>
         </div>`;
       return;
     }
@@ -699,26 +872,55 @@ function viewReview(scope, scopeId) {
     const d = doc(c.docId);
     const pct = total ? Math.round((total - queue.length) / total * 100) : 0;
     $app.innerHTML = `
-      <a href="${back}" class="small">← Esci</a>
-      <h1>${esc(title)}</h1>
-      <div class="progress"><div style="width:${pct}%"></div></div>
-      <p class="muted small">Restano ${queue.length} · ${d ? esc(subject(d.subjectId).name + ' › ' + d.title) : ''}</p>
-      <div class="card review-card">
-        <div class="q">${esc(c.q)}</div>
-        <div class="a hidden" id="ans">${esc(c.a)}</div>
-      </div>
-      <button class="primary" id="reveal" style="width:100%;padding:16px">Mostra risposta</button>
-      <div class="review-actions hidden" id="actions">
-        <button class="no" id="no">✗ Non la sapevo</button>
-        <button class="yes" id="yes">✓ La sapevo</button>
+      <div class="review">
+        <div class="row" style="justify-content:space-between">
+          <a href="${back}" class="small">← Esci</a>
+          <span class="muted small">restano ${queue.length}</span>
+        </div>
+        <div class="progress"><div style="width:${pct}%"></div></div>
+        <div class="review-card card" id="rcard">
+          <div class="review-meta">
+            <span>${d ? esc(subject(d.subjectId).name + ' › ' + d.title) : ''}</span>
+            <span>fase ${Math.min(c.step + 1, 5)}/5</span>
+          </div>
+          <div class="side-label">Domanda</div>
+          <div class="q">${esc(c.q)}</div>${d ? imgsHtml(d.id, c.qImgs) : ''}
+          <div class="answer hidden" id="ans">
+            <div class="side-label">Risposta</div>
+            <div class="a">${esc(c.a)}</div>${d ? imgsHtml(d.id, c.aImgs) : ''}
+          </div>
+        </div>
+        <button class="primary big-btn" id="reveal">Mostra risposta <span class="kbd">Spazio</span></button>
+        <div class="review-actions hidden" id="actions">
+          <button class="no" id="no">✗ Non la sapevo <span class="kbd">1</span></button>
+          <button class="yes" id="yes">✓ La sapevo <span class="kbd">2</span></button>
+        </div>
+        ${d ? `<div class="row" style="justify-content:center;margin-top:16px">
+          <button type="button" class="link" id="open-doc">📄 Apri nel documento${d.kind === 'pdf' && c.page ? ` (p. ${c.page})` : ''}</button>
+        </div>` : ''}
       </div>`;
-    document.getElementById('reveal').onclick = () => {
+    hydrateImgs($app);
+    let revealed = false;
+    const reveal = () => {
+      if (revealed) return;
+      revealed = true;
       document.getElementById('ans').classList.remove('hidden');
       document.getElementById('reveal').classList.add('hidden');
       document.getElementById('actions').classList.remove('hidden');
     };
+    document.getElementById('reveal').onclick = reveal;
+    document.getElementById('rcard').onclick = e => { if (!e.target.closest('img')) reveal(); };
     document.getElementById('yes').onclick = () => answer(c, true);
     document.getElementById('no').onclick = () => answer(c, false);
+    const od = document.getElementById('open-doc');
+    if (od) od.onclick = () => openDocModal(d, c.page);
+    reviewKeys = key => {
+      if (key === ' ' || key === 'Enter') { reveal(); return true; }
+      if (!revealed) return false;
+      if (key === '1' || key === 'ArrowLeft') { answer(c, false); return true; }
+      if (key === '2' || key === 'ArrowRight') { answer(c, true); return true; }
+      return false;
+    };
   }
 
   function answer(c, ok) {
@@ -738,6 +940,68 @@ function viewReview(scope, scopeId) {
     show();
   }
   show();
+}
+
+/* ---------- Calendario dei ripassi ---------- */
+function viewCalendar() {
+  const today = todayStr();
+  const DAYS = 30;
+  const byDay = {};           // data -> { totale, perMateria: {id: n} }
+  let later = 0, completed = 0;
+  for (const c of db.cards) {
+    if (!c.due) { completed++; continue; }
+    const day = c.due < today ? today : c.due;
+    if (day > addDays(today, DAYS - 1)) { later++; continue; }
+    const d = doc(c.docId);
+    const sid = d ? d.subjectId : '?';
+    const e = byDay[day] || (byDay[day] = { n: 0, subj: {} });
+    e.n++; e.subj[sid] = (e.subj[sid] || 0) + 1;
+  }
+  const days = Array.from({ length: DAYS }, (_, i) => addDays(today, i));
+  const count = d => (byDay[d] ? byDay[d].n : 0);
+  const week = days.slice(0, 7).reduce((s, d) => s + count(d), 0);
+  const chartDays = days.slice(0, 14);
+  const max = Math.max(1, ...chartDays.map(count));
+  const dayName = str => {
+    const [y, m, dd] = str.split('-').map(Number);
+    return new Date(y, m - 1, dd).toLocaleDateString('it-IT', { weekday: 'short' }).replace('.', '');
+  };
+  const longDate = str => {
+    if (str === today) return 'Oggi';
+    if (str === addDays(today, 1)) return 'Domani';
+    const [y, m, dd] = str.split('-').map(Number);
+    const s = new Date(y, m - 1, dd).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  };
+  const rows = days.filter(d => count(d));
+  $app.innerHTML = `
+    <a href="#/" class="small">← Home</a>
+    <h1>📅 Calendario ripassi</h1>
+    <div class="stats">
+      <div class="card stat"><div class="stat-n">${count(today)}</div><div class="muted small">oggi</div></div>
+      <div class="card stat"><div class="stat-n">${count(addDays(today, 1))}</div><div class="muted small">domani</div></div>
+      <div class="card stat"><div class="stat-n">${week}</div><div class="muted small">nei prossimi 7 giorni</div></div>
+    </div>
+    <div class="card">
+      <div class="muted small" style="margin-bottom:8px">Prossime 2 settimane</div>
+      <div class="bars">${chartDays.map(d => `
+        <div class="bar-col" title="${longDate(d)}: ${count(d)} carte">
+          <div class="bar-n">${count(d) || ''}</div>
+          <div class="bar" style="height:${Math.round(count(d) / max * 100)}%"></div>
+          <div class="bar-l ${d === today ? 'today-l' : ''}">${d === today ? 'oggi' : dayName(d)}</div>
+        </div>`).join('')}
+      </div>
+    </div>
+    <h2>Giorno per giorno</h2>
+    ${rows.length ? rows.map(d => `
+      <div class="card cal-row">
+        <div><b>${longDate(d)}</b>
+          <div class="row" style="margin-top:6px">${Object.entries(byDay[d].subj).map(([sid, n]) =>
+            `<span class="chip">${esc(subject(sid) ? subject(sid).name : 'Senza materia')} · ${n}</span>`).join('')}</div>
+        </div>
+        <span class="badge big-badge">${count(d)}</span>
+      </div>`).join('') : `<div class="empty">Nessun ripasso in programma. Scrivi qualche flashcard!</div>`}
+    <p class="muted small">${later ? `${later} carte più avanti di un mese · ` : ''}${completed} carte completate (tutte e 5 le fasi).</p>`;
 }
 
 /* ---------- Backup ---------- */

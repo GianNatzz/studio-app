@@ -61,7 +61,19 @@ async function mountPdfViewer(d, $el, opts = {}) {
   const viewer = {
     el: $el, doc: d, pages, zoneMode: false,
     redraw(pageNum) { (pageNum ? [pages[pageNum - 1]] : pages).forEach(p => p && p.dataset.done && drawHighlights(d, p, opts.focusId)); },
-    setZoneMode(on) { viewer.zoneMode = on; $el.classList.toggle('zone-mode', on); }
+    setZoneMode(on) { viewer.zoneMode = on; $el.classList.toggle('zone-mode', on); },
+    // La pagina più visibile in questo momento.
+    currentPage() {
+      const sc = $el.closest('.ref-doc, .modal-body');
+      const view = sc ? sc.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+      let best = 1, bestH = 0;
+      pages.forEach((p, i) => {
+        const r = p.getBoundingClientRect();
+        const h = Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top);
+        if (h > bestH) { bestH = h; best = i + 1; }
+      });
+      return best;
+    }
   };
 
   const io = new IntersectionObserver(entries => entries.forEach(en => {
@@ -116,6 +128,7 @@ async function renderPage(pdf, d, div, opts, viewer) {
   div.dataset.done = '1';
   drawHighlights(d, div, opts.focusId);
   if (opts.editable) wirePage(d, div, draw, canvas, opts, viewer);
+  else if (opts.onCrop) attachDrag(div, draw, z => opts.onCrop(canvas, z, Number(div.dataset.page)));
 }
 
 /* Livello di testo "invisibile" costruito dal riconoscimento: serve per selezionare le parole. */
@@ -191,10 +204,10 @@ function textInZone(div, zone) {
   return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-// Miniatura di una zona, da mostrare tra le parole chiave.
-function cropThumb(canvas, z) {
+// Miniatura di una zona, da mostrare tra le parole chiave (o, più grande, in una flashcard).
+function cropThumb(canvas, z, maxW = 700) {
   const sx = z.x * canvas.width, sy = z.y * canvas.height, sw = z.w * canvas.width, sh = z.h * canvas.height;
-  const scale = Math.min(1, 700 / sw);
+  const scale = Math.min(1, maxW / sw);
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(sw * scale)); c.height = Math.max(1, Math.round(sh * scale));
   c.getContext('2d').drawImage(canvas, sx, sy, sw, sh, 0, 0, c.width, c.height);
@@ -215,6 +228,16 @@ function wirePage(d, div, draw, canvas, opts, viewer) {
   });
 
   // Modalità zona: trascina un riquadro.
+  attachDrag(div, draw, async z => {
+    const h = { id: uid(), page: n, zone: true, rects: mergeRects([z]), text: textInZone(div, z) };
+    try { await IDB.set(`thumb:${d.id}:${h.id}`, cropThumb(canvas, z)); } catch (e) { console.error(e); }
+    d.highlights.push(h);
+    save(); drawHighlights(d, div); opts.onChange && opts.onChange();
+  });
+}
+
+// Trascinamento di un riquadro su una pagina: chiama onZone({x,y,w,h}) in proporzione alla pagina.
+function attachDrag(div, draw, onZone) {
   let start = null, boxEl = null;
   draw.addEventListener('pointerdown', e => {
     const box = div.getBoundingClientRect();
@@ -237,10 +260,7 @@ function wirePage(d, div, draw, canvas, opts, viewer) {
     boxEl && boxEl.remove();
     start = null; boxEl = null;
     if (!z || z.w < 0.01 || z.h < 0.005) return;
-    const h = { id: uid(), page: n, zone: true, rects: mergeRects([z]), text: textInZone(div, z) };
-    try { await IDB.set(`thumb:${d.id}:${h.id}`, cropThumb(canvas, z)); } catch (e) { console.error(e); }
-    d.highlights.push(h);
-    save(); drawHighlights(d, div); opts.onChange && opts.onChange();
+    onZone(z);
   };
   draw.addEventListener('pointerup', end);
   draw.addEventListener('pointercancel', end);
