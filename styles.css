@@ -244,3 +244,16 @@ details > summary { cursor: pointer; }
 .cal-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .chip { display: inline-block; background: var(--accent-soft); color: var(--accent); border-radius: 999px; padding: 2px 10px; font-size: 13px; font-weight: 600; }
 .big-badge { font-size: 18px; padding: 6px 12px; }
+
+/* ---------- AI ---------- */
+.ai-panel summary { font-size: 16px; }
+.ai-panel[open] summary { margin-bottom: 8px; }
+label.inline { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 400; }
+label.inline input { width: 72px; }
+.ai-card { display: flex; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.ai-card.off { opacity: .45; }
+.ai-card .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.ai-card textarea { min-height: 0; }
+.ai-card .ai-q { font-weight: 600; }
+.ai-check { margin: 0; padding-top: 8px; }
+button.accent-btn { border-color: var(--accent); color: var(--accent); font-weight: 600; }

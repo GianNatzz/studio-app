@@ -128,7 +128,7 @@ async function renderPage(pdf, d, div, opts, viewer) {
   div.dataset.done = '1';
   drawHighlights(d, div, opts.focusId);
   if (opts.editable) wirePage(d, div, draw, canvas, opts, viewer);
-  else if (opts.onCrop) attachDrag(div, draw, z => opts.onCrop(canvas, z, Number(div.dataset.page)));
+  else if (opts.onCrop) attachDrag(div, draw, z => opts.onCrop(canvas, z, Number(div.dataset.page), div));
 }
 
 /* Livello di testo "invisibile" costruito dal riconoscimento: serve per selezionare le parole. */

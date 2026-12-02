@@ -156,6 +156,7 @@ function route() {
   if (view === 'ripasso') return viewReview(id, tab);
   if (view === 'backup') return viewBackup();
   if (view === 'calendario') return viewCalendar();
+  if (view === 'impostazioni') return viewSettings();
   return viewHome();
 }
 window.addEventListener('hashchange', route);
@@ -677,7 +678,8 @@ function tabCards(d, $tab, editingId) {
   const isPdf = d.kind === 'pdf';
   const tools = t => `
     <div class="row img-tools">
-      ${isPdf ? `<button type="button" data-crop="${t}">✂️ Ritaglia dal PDF</button>` : ''}
+      ${isPdf && t === 'a' ? `<button type="button" class="accent-btn" data-croptext="a" title="Trascina un riquadro sul PDF: la risposta viene trascritta con le parole esatte">✂️ Ritaglia la risposta dal PDF</button>` : ''}
+      ${isPdf ? `<button type="button" data-crop="${t}">🖼 Immagine dal PDF</button>` : ''}
       <label class="btn">🖼 Aggiungi immagine<input type="file" accept="image/*" data-file="${t}" hidden></label>
     </div>
     <div class="draft-imgs" id="imgs-${t}"></div>`;
@@ -689,6 +691,7 @@ function tabCards(d, $tab, editingId) {
         <div id="ref-slot"></div>
       </div>
       <div class="cards-col">
+        ${editing ? '' : aiPanelHtml(d)}
         <div class="card">
           <form id="card-form">
             <label for="q">${editing ? 'Modifica domanda' : 'Domanda'}</label>
@@ -736,7 +739,9 @@ function tabCards(d, $tab, editingId) {
   ['q', 'a'].forEach(renderDraftImgs);
   const f = document.getElementById('card-form');
 
-  $tab.querySelectorAll('[data-crop]').forEach(b => b.onclick = () => startCrop(b.dataset.crop));
+  $tab.querySelectorAll('[data-crop]').forEach(b => b.onclick = () => startCrop(b.dataset.crop, 'img'));
+  $tab.querySelectorAll('[data-croptext]').forEach(b => b.onclick = () => startCrop(b.dataset.croptext, 'text'));
+  if (!editing) wireAiPanel(d, $tab);
   $tab.querySelectorAll('[data-file]').forEach(inp => inp.onchange = async () => {
     const file = inp.files[0];
     inp.value = '';
@@ -806,12 +811,17 @@ async function addDraftImage(t, dataUrl) {
   } catch (e) { alert('Non riesco a salvare l\'immagine: ' + e.message); }
 }
 
-function startCrop(t) {
+let cropMode = 'img';   // 'img' = immagine nella carta, 'text' = trascrivo le parole esatte
+function startCrop(t, mode) {
   const head = document.getElementById('ref-head');
   if (!refViewer) { toast('Aspetta che il PDF finisca di caricarsi'); return; }
   cropTarget = t;
+  cropMode = mode || 'img';
   refViewer.setZoneMode(true);
-  head.innerHTML = `<span class="crop-hint">✂️ Trascina un riquadro sul PDF per metterlo nella <b>${t === 'q' ? 'domanda' : 'risposta'}</b>.</span>
+  const what = cropMode === 'text'
+    ? 'sul pezzo del PDF che contiene la risposta: la trascrivo con le parole esatte'
+    : `sul PDF per mettere l'immagine nella <b>${t === 'q' ? 'domanda' : 'risposta'}</b>`;
+  head.innerHTML = `<span class="crop-hint">✂️ Trascina un riquadro ${what}.</span>
     <button type="button" class="link" id="crop-cancel">Annulla ritaglio</button>`;
   document.getElementById('crop-cancel').onclick = stopCrop;
   document.getElementById('ref-doc').scrollIntoView({ block: 'nearest' });
@@ -822,12 +832,195 @@ function stopCrop() {
   const head = document.getElementById('ref-head');
   if (head) head.textContent = 'Il documento, da tenere sott\'occhio mentre scrivi';
 }
-async function onRefCrop(canvas, z, page) {
+async function onRefCrop(canvas, z, page, div) {
   if (!cropTarget || !cardDraft) return;
-  const t = cropTarget;
+  const t = cropTarget, mode = cropMode;
   stopCrop();
   cardDraft.page = cardDraft.page || page;
-  await addDraftImage(t, cropThumb(canvas, z, 1600));
+  if (mode === 'img') { await addDraftImage(t, cropThumb(canvas, z, 1600)); return; }
+
+  // Ritaglio di testo: prendo le parole esatte che stanno nel riquadro.
+  const head = document.getElementById('ref-head');
+  const status = msg => { if (head) head.innerHTML = `<span class="crop-hint">${msg}</span>`; };
+  const $a = document.getElementById('a'), $q = document.getElementById('q');
+  try {
+    let text = textInZone(div, z);
+    if (!text) {
+      // Pagina scansionata: riconosco il testo solo del pezzo ritagliato.
+      status('🔍 Leggo il testo del ritaglio…');
+      const words = await ocrCanvas(cropCanvas(canvas, z), s => status('🔍 ' + s));
+      text = words.map(w => w.t).join(' ').trim();
+    }
+    text = text.replace(/\s+([:;,.!?)])/g, '$1').replace(/\(\s+/g, '(');
+    if (!text) { toast('Nel riquadro non ho trovato testo'); stopCrop(); return; }
+    let answer = text, note = '✓ Testo copiato dal PDF';
+    const question = $q ? $q.value.trim() : '';
+    if (question && aiReady()) {
+      status('✨ Tengo solo la parte che risponde alla domanda, con le parole esatte…');
+      try {
+        const r = await aiExactAnswer(question, text);
+        answer = r.answer;
+        note = !r.exact ? '⚠︎ Ho copiato tutto il ritaglio (non sono riuscito a restringerlo senza cambiare parole)'
+          : r.found ? '✓ Risposta presa dal PDF con le parole esatte' : '⚠︎ Il ritaglio sembra non rispondere alla domanda: controlla';
+      } catch (e) { note = '⚠︎ Testo copiato, ma l\'AI non ha risposto: ' + aiErrorMessage(e); }
+    }
+    if ($a) {
+      $a.value = $a.value.trim() ? $a.value.trim() + '\n' + answer : answer;
+      $a.focus();
+    }
+    toast(note);
+  } catch (e) {
+    console.error(e);
+    toast('Non riesco a leggere il ritaglio: ' + e.message);
+  }
+  stopCrop();
+}
+
+function cropCanvas(canvas, z) {
+  const sx = z.x * canvas.width, sy = z.y * canvas.height, sw = z.w * canvas.width, sh = z.h * canvas.height;
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(sw)); c.height = Math.max(1, Math.round(sh));
+  c.getContext('2d').drawImage(canvas, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c;
+}
+
+/* ---------- ✨ Genera flashcard con AI ---------- */
+let aiDraft = null; // { docId, cards: [{q,a,page,keep}] }
+function aiPanelHtml(d) {
+  const pages = d.kind === 'pdf' ? (d.pages || 1) : 0;
+  return `
+    <details class="card ai-panel" id="ai-panel" ${aiDraft && aiDraft.docId === d.id ? 'open' : ''}>
+      <summary><b>✨ Genera flashcard con AI</b></summary>
+      ${aiReady() ? `
+        <p class="muted small">Claude legge ${pages ? 'le pagine scelte' : 'il documento'} e scrive le flashcard coprendo <b>tutte</b> le informazioni, imitando lo stile delle carte che hai scritto tu. Prima di aggiungerle le controlli una per una.</p>
+        <div class="row">
+          ${pages ? `<label class="inline">Pagine da <input type="number" id="ai-from" min="1" max="${pages}" value="1"></label>
+          <label class="inline">a <input type="number" id="ai-to" min="1" max="${pages}" value="${Math.min(pages, 10)}"></label>
+          <span class="muted small">di ${pages}</span>` : ''}
+          <button type="button" class="primary" id="ai-go">✨ Genera</button>
+        </div>
+        <p class="muted small" id="ai-status"></p>
+        <div id="ai-results"></div>`
+      : `<p class="small">Per usare l'AI serve una chiave API di Anthropic. <a href="#/impostazioni">Aggiungila in ⚙︎ Impostazioni →</a></p>`}
+    </details>`;
+}
+
+function wireAiPanel(d, $tab) {
+  const go = document.getElementById('ai-go');
+  if (!go) return;
+  renderAiResults(d, $tab);
+  go.onclick = async () => {
+    const $st = document.getElementById('ai-status');
+    let from = 1, to = 1;
+    if (d.kind === 'pdf') {
+      from = Math.max(1, Number(document.getElementById('ai-from').value) || 1);
+      to = Math.min(d.pages || from, Math.max(from, Number(document.getElementById('ai-to').value) || from));
+      if (to - from + 1 > 40) { $st.textContent = 'Massimo 40 pagine alla volta: dividi in più parti.'; return; }
+    }
+    go.disabled = true;
+    try {
+      const cards = await aiGenerateCards(d, from, to, s => { const el = document.getElementById('ai-status'); if (el) el.textContent = s; });
+      aiDraft = { docId: d.id, cards: cards.map(c => ({ ...c, keep: true })) };
+      const el = document.getElementById('ai-status');
+      if (el) el.textContent = `✓ ${cards.length} flashcard proposte. Togli la spunta a quelle che non vuoi, correggi se serve, poi aggiungile.`;
+      renderAiResults(d, $tab);
+    } catch (e) {
+      console.error(e);
+      const el = document.getElementById('ai-status');
+      if (el) el.textContent = '✗ ' + aiErrorMessage(e);
+    }
+    go.disabled = false;
+  };
+}
+
+function renderAiResults(d, $tab) {
+  const box = document.getElementById('ai-results');
+  if (!box) return;
+  if (!aiDraft || aiDraft.docId !== d.id || !aiDraft.cards.length) { box.innerHTML = ''; return; }
+  const n = aiDraft.cards.filter(c => c.keep).length;
+  box.innerHTML = `
+    ${aiDraft.cards.map((c, i) => `
+      <div class="ai-card ${c.keep ? '' : 'off'}">
+        <label class="ai-check"><input type="checkbox" data-keep="${i}" ${c.keep ? 'checked' : ''}></label>
+        <div class="grow">
+          <textarea class="ai-q" data-q="${i}" rows="2">${esc(c.q)}</textarea>
+          <textarea class="ai-a" data-a="${i}" rows="3">${esc(c.a)}</textarea>
+          ${c.page ? `<div class="fc-meta">p. ${c.page}</div>` : ''}
+        </div>
+      </div>`).join('')}
+    <div class="row" style="margin-top:12px">
+      <button type="button" class="primary" id="ai-add">Aggiungi ${n} flashcard</button>
+      <button type="button" class="link" id="ai-discard">Scarta tutte</button>
+    </div>`;
+  box.querySelectorAll('[data-keep]').forEach(cb => cb.onchange = () => {
+    aiDraft.cards[cb.dataset.keep].keep = cb.checked;
+    renderAiResults(d, $tab);
+  });
+  box.querySelectorAll('[data-q]').forEach(t => t.oninput = () => { aiDraft.cards[t.dataset.q].q = t.value; });
+  box.querySelectorAll('[data-a]').forEach(t => t.oninput = () => { aiDraft.cards[t.dataset.a].a = t.value; });
+  document.getElementById('ai-discard').onclick = () => { aiDraft = null; renderAiResults(d, $tab); document.getElementById('ai-status').textContent = ''; };
+  document.getElementById('ai-add').onclick = () => {
+    const chosen = aiDraft.cards.filter(c => c.keep && c.q.trim() && c.a.trim());
+    if (!chosen.length) return;
+    const now = Date.now();
+    chosen.forEach((c, i) => db.cards.push({
+      id: uid(), docId: d.id, q: c.q.trim(), a: c.a.trim(), qImgs: [], aImgs: [], page: c.page || null, ai: true,
+      created: todayStr(), createdAt: now + i, step: 0, due: todayStr(), history: []
+    }));
+    aiDraft = null;
+    save();
+    updateCardsTabCount(d);
+    tabCards(d, $tab);
+    toast(`${chosen.length} flashcard aggiunte · ↶ per annullare`);
+  };
+}
+
+/* ---------- Impostazioni ---------- */
+function viewSettings() {
+  const key = aiKey();
+  $app.innerHTML = `
+    <a href="#/" class="small">← Home</a>
+    <h1>⚙︎ Impostazioni</h1>
+    <div class="card">
+      <h2 style="margin-top:0">Intelligenza artificiale (Claude)</h2>
+      <p class="small">Serve per <b>✨ Genera con AI</b> e per restringere il <b>ritaglio della risposta</b> alla parte che risponde alla domanda.
+        Ti serve una chiave API di Anthropic: la crei su <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> (serve un account con un po' di credito).</p>
+      <p class="muted small">Costo indicativo: generare le flashcard di 10 pagine costa circa 10–20 centesimi; un ritaglio meno di 1 centesimo.
+        La chiave resta salvata <b>solo in questo browser</b> e non finisce nei backup.</p>
+      <label for="k">Chiave API</label>
+      <input type="password" id="k" autocomplete="off" placeholder="${key ? '•••••••• (salvata)' : 'sk-ant-…'}">
+      <div class="row" style="margin-top:10px">
+        <button class="primary" id="k-save">Salva chiave</button>
+        ${key ? '<button id="k-test">Prova la connessione</button><button class="link danger" id="k-del">Rimuovi chiave</button>' : ''}
+        <span class="muted small" id="k-status">${key ? '✓ Chiave salvata' : ''}</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2 style="margin-top:0">Il tuo stile di flashcard</h2>
+      <p class="muted small">L'AI impara dalle flashcard che scrivi tu nell'app. Qui puoi aggiungere esempi o regole in più (per esempio incollate dalle tue flashcard di Notion).</p>
+      <textarea id="style" class="big" placeholder="Esempio:&#10;DOMANDA: Cos'è il patrimonio netto?&#10;RISPOSTA: È la differenza tra attività e passività.">${esc(aiStyleNotes())}</textarea>
+      <div class="row" style="margin-top:10px"><button class="primary" id="style-save">Salva</button><span class="muted small" id="style-status"></span></div>
+    </div>`;
+  const $ks = document.getElementById('k-status');
+  document.getElementById('k-save').onclick = () => {
+    const v = document.getElementById('k').value.trim();
+    if (!v) { $ks.textContent = 'Incolla prima la chiave'; return; }
+    try { localStorage.setItem(AI_KEY, v); } catch (e) { $ks.textContent = '✗ ' + e.message; return; }
+    viewSettings();
+    toast('Chiave salvata');
+  };
+  const t = document.getElementById('k-test');
+  if (t) t.onclick = async () => {
+    $ks.textContent = 'Provo…';
+    try { $ks.textContent = (await aiTestKey()) ? '✓ Funziona!' : '⚠︎ Risposta inattesa'; }
+    catch (e) { $ks.textContent = '✗ ' + aiErrorMessage(e); }
+  };
+  const del = document.getElementById('k-del');
+  if (del) del.onclick = () => { try { localStorage.removeItem(AI_KEY); } catch (e) { /* ok */ } viewSettings(); };
+  document.getElementById('style-save').onclick = () => {
+    try { localStorage.setItem(AI_STYLE, document.getElementById('style').value); document.getElementById('style-status').textContent = '✓ Salvato'; }
+    catch (e) { document.getElementById('style-status').textContent = '✗ ' + e.message; }
+  };
 }
 
 /* ---------- Ripasso (ripetizione spaziata) ---------- */
