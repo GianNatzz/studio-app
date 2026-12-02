@@ -178,6 +178,44 @@ details > summary { cursor: pointer; }
 .draw-box { position: absolute; border: 2px dashed var(--accent); background: rgba(79, 70, 229, .12); }
 .ocr-btn { position: absolute; z-index: 4; top: 10px; left: 50%; transform: translateX(-50%); font-size: 14px; box-shadow: 0 4px 14px rgba(0,0,0,.2); max-width: 90%; }
 
+/* Parole chiave accanto ai paragrafi del PDF */
+.kw-layer { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
+.kw-note { position: absolute; right: 3px; pointer-events: auto; display: flex; flex-direction: column; align-items: flex-end; }
+.kw-pin {
+  display: inline-flex; align-items: center; gap: 2px; padding: 1px 5px; min-height: 0 !important;
+  font-size: 11px; line-height: 1.4; border-radius: 999px; border: 1px solid rgba(230, 170, 0, .7);
+  background: rgba(255, 244, 200, .92); color: #5a4500; opacity: .85; cursor: pointer;
+}
+.kw-pin b { font-weight: 700; }
+.kw-pin:hover { opacity: 1; }
+.kw-list { display: none; }
+.kw-note.open { z-index: 2; }
+.kw-note.open .kw-list {
+  display: flex; flex-direction: column; gap: 4px; margin-top: 4px; padding: 8px;
+  width: max-content; max-width: min(260px, 70vw); background: var(--card); color: var(--text);
+  border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.2);
+}
+.kw-chip {
+  display: block; font-size: 12.5px; line-height: 1.3; padding: 3px 7px; border-radius: 6px; cursor: pointer;
+  background: rgba(255, 210, 0, .28); border-left: 3px solid rgba(230, 170, 0, .9); overflow-wrap: anywhere;
+}
+.kw-chip.zone { background: transparent; border-left-style: dashed; color: var(--muted); }
+/* Schermo largo: le parole chiave stanno a destra della pagina, sempre visibili, senza coprire il testo. */
+.pdf-viewer.kw-side.doc-scroll { padding-right: 200px; }
+.pdf-viewer.kw-side .pdf-page { overflow: visible; }
+.pdf-viewer.kw-side .kw-note { right: auto; left: calc(100% + 10px); width: 180px; align-items: stretch; }
+.pdf-viewer.kw-side .kw-pin { display: none; }
+.pdf-viewer.kw-side .kw-list {
+  display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; width: auto; max-width: none;
+  background: none; border: none; box-shadow: none;
+}
+.pdf-viewer.kw-side .kw-chip { font-size: 12px; }
+/* Schermo stretto: una sottile striscia a destra della pagina con un piccolo 🔑 (toccalo per vedere le parole). */
+.pdf-viewer.kw-edge.doc-scroll { padding-right: 24px; }
+.pdf-viewer.kw-edge .pdf-page { overflow: visible; }
+.pdf-viewer.kw-edge .kw-note { right: -23px; }
+.pdf-viewer.kw-edge .kw-pin { flex-direction: column; width: 20px; padding: 2px 0; gap: 0; font-size: 10px; line-height: 1.2; opacity: 1; }
+
 /* Parole chiave del PDF */
 .kw-row { display: flex; gap: 12px; align-items: center; }
 .kw-row .grow { flex: 1; min-width: 0; }
@@ -334,6 +372,7 @@ button, .btn { touch-action: manipulation; }   /* niente ritardo del doppio tocc
   .pdf-find .of-pages { display: none; }
   .pdf-find button { min-width: 36px; padding: 8px 6px; }
   .pdf-find label.inline input { width: 52px; }
+  .seg.zoom button, #kw-t { padding: 8px 8px; min-width: 38px; }
   #f-count { white-space: nowrap; }
 }
 

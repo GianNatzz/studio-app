@@ -445,6 +445,9 @@ async function tabPdf(d, $tab, focusPage, focusId) {
         <button type="button" id="z-val" aria-label="Adatta alla larghezza">100%</button>
         <button type="button" id="z-in" aria-label="Ingrandisci">+</button>
       </div>
+      <div class="seg" title="Mostra o nascondi le parole chiave accanto ai paragrafi">
+        <button type="button" id="kw-t" aria-label="Parole chiave accanto ai paragrafi">🔑</button>
+      </div>
       <div class="pdf-find">
         <input type="search" id="f-q" placeholder="🔍 Cerca nel PDF" enterkeyhint="search" autocomplete="off">
         <span class="muted small" id="f-count"></span>
@@ -458,11 +461,32 @@ async function tabPdf(d, $tab, focusPage, focusId) {
   const $v = document.getElementById('viewer');
   $v.classList.add('doc-scroll');
   fitToScreen($v);
+  // Parole chiave accanto ai paragrafi: accese di solito (si possono spegnere col pulsante 🔑).
+  let kwOn = true; try { kwOn = localStorage.getItem('studio-kw-notes') !== '0'; } catch (e) { /* ok */ }
+  $v.classList.toggle('kw-on', kwOn);
+  // Se c'è spazio, le metto a lato della pagina; altrimenti un piccolo 🔑 sul margine che si apre toccandolo.
+  const kwSide = () => {
+    const any = kwOn && d.highlights.length > 0, side = any && $v.clientWidth >= 820, edge = any && !side;
+    if (side === $v.classList.contains('kw-side') && edge === $v.classList.contains('kw-edge')) return false;
+    $v.classList.toggle('kw-side', side); $v.classList.toggle('kw-edge', edge); return true;
+  };
+  kwSide();
   const viewer = await mountPdfViewer(d, $v, {
-    editable: true, focusPage, focusId, remember: true, onChange: () => updateTabCounts(d)
+    editable: true, focusPage, focusId, remember: true, onChange: () => { updateTabCounts(d); if (kwSide()) viewer.redraw(); }
   });
   if (!viewer) return;
-  currentReading = { el: viewer.el, kind: 'pdf', doc: d, viewer, rerender: () => updateTabCounts(d) };
+  const $kt = document.getElementById('kw-t');
+  $kt.classList.toggle('on', kwOn);
+  $kt.onclick = () => {
+    kwOn = !kwOn; $kt.classList.toggle('on', kwOn); $v.classList.toggle('kw-on', kwOn);
+    try { localStorage.setItem('studio-kw-notes', kwOn ? '1' : '0'); } catch (e) { /* ok */ }
+    kwSide(); viewer.redraw();
+  };
+  const onRes = () => { if (!document.body.contains($v)) { window.removeEventListener('resize', onRes); return; } if (kwSide()) viewer.redraw(); };
+  window.addEventListener('resize', onRes);
+  // Tocco fuori da un riquadro aperto = lo chiudo.
+  $v.addEventListener('click', () => $v.querySelectorAll('.kw-note.open').forEach(x => x.classList.remove('open')));
+  currentReading = { el: viewer.el, kind: 'pdf', doc: d, viewer, rerender: () => { updateTabCounts(d); if (kwSide()) viewer.redraw(); } };
   const $t = document.getElementById('m-text'), $z = document.getElementById('m-zone'), $h = document.getElementById('pdf-hint');
   // Zoom del PDF (utile soprattutto sul telefono); lo ricordo su questo dispositivo.
   const $zv = document.getElementById('z-val');

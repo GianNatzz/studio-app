@@ -247,6 +247,94 @@ function drawHighlights(d, div, focusId) {
       layer.appendChild(el);
     }
   }
+  drawKeyNotes(d, div);
+}
+
+/* ---------- Parole chiave accanto a ogni paragrafo ---------- */
+// Trovo i paragrafi della pagina guardando le righe del testo: uno spazio più grande del solito = paragrafo nuovo.
+function pageParas(div) {
+  if (div._paras) return div._paras;
+  const box = div.getBoundingClientRect();
+  if (!box.height) return [];
+  const rs = [...div.querySelectorAll('.textLayer span')].filter(s => s.textContent.trim())
+    .map(s => normRect(s.getBoundingClientRect(), box)).filter(r => r.h > 0 && r.h < 0.08).sort((a, b) => a.y - b.y);
+  const lines = [];
+  for (const r of rs) {
+    const l = lines.find(l => Math.abs(l.y + l.h / 2 - (r.y + r.h / 2)) < Math.min(l.h, r.h) * 0.5);
+    if (l) { const b = Math.max(l.y + l.h, r.y + r.h); l.y = Math.min(l.y, r.y); l.h = b - l.y; }
+    else lines.push({ y: r.y, h: r.h });
+  }
+  if (!lines.length) return [];
+  lines.sort((a, b) => a.y - b.y);
+  const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
+  const lh = med(lines.map(l => l.h));
+  const gaps = lines.slice(1).map((l, i) => l.y - (lines[i].y + lines[i].h));
+  const mg = gaps.length ? Math.max(0, med(gaps)) : 0;
+  const paras = [{ top: lines[0].y, bottom: lines[0].y + lines[0].h }];
+  lines.slice(1).forEach((l, i) => {
+    if (gaps[i] > mg + lh * 0.45) paras.push({ top: l.y, bottom: l.y + l.h });
+    else paras[paras.length - 1].bottom = Math.max(paras[paras.length - 1].bottom, l.y + l.h);
+  });
+  return (div._paras = paras);
+}
+
+function drawKeyNotes(d, div) {
+  const old = div.querySelector('.kw-layer');
+  if (old) old.remove();
+  const viewerEl = div.closest('.pdf-viewer');
+  if (!viewerEl || !viewerEl.classList.contains('kw-on')) return;
+  const n = Number(div.dataset.page);
+  const hs = d.highlights.filter(h => h.page === n && h.rects.length);
+  if (!hs.length) return;
+  const paras = pageParas(div);
+  const groups = new Map();
+  for (const h of hs) {
+    const r0 = h.rects.reduce((a, b) => (b.y < a.y ? b : a));
+    const cy = r0.y + Math.min(r0.h, 0.03) / 2;
+    const pi = paras.findIndex(p => cy >= p.top - 0.004 && cy <= p.bottom + 0.004);
+    const key = pi >= 0 ? 'p' + pi : 'h' + h.id;
+    if (!groups.has(key)) groups.set(key, { top: pi >= 0 ? paras[pi].top : r0.y, hs: [] });
+    groups.get(key).hs.push(h);
+  }
+  const pos = h => { const r = h.rects.reduce((a, b) => (b.y < a.y ? b : a)); return r.y * 10 + r.x; };
+  const cut = (t, m) => (t.length > m ? t.slice(0, m - 1).trimEnd() + '…' : t);
+  const layer = document.createElement('div');
+  layer.className = 'kw-layer';
+  [...groups.values()].sort((a, b) => a.top - b.top).forEach(g => {
+    g.hs.sort((a, b) => pos(a) - pos(b));
+    const note = document.createElement('div');
+    note.className = 'kw-note';
+    note.style.top = (g.top * 100) + '%';
+    note.innerHTML = `<button type="button" class="kw-pin" title="Parole chiave di questo paragrafo">🔑<b>${g.hs.length}</b></button>
+      <div class="kw-list">${g.hs.map(h => `<span class="kw-chip${h.zone ? ' zone' : ''}" data-id="${h.id}">${
+        h.zone ? '▭ ' + esc(cut(h.text || 'zona', 40)) : esc(cut(h.text, 80))}</span>`).join('')}</div>`;
+    layer.appendChild(note);
+  });
+  div.appendChild(layer);
+  // Accanto alla pagina: se due riquadri si toccano, sposto in giù il secondo.
+  if (viewerEl.classList.contains('kw-side')) {
+    let bottom = -Infinity;
+    layer.querySelectorAll('.kw-note').forEach(el => {
+      if (el.offsetTop < bottom + 6) el.style.top = (bottom + 6) + 'px';
+      bottom = el.offsetTop + el.offsetHeight;
+    });
+  }
+  layer.addEventListener('click', e => {
+    e.stopPropagation();
+    const pin = e.target.closest('.kw-pin'), chip = e.target.closest('.kw-chip');
+    if (pin) {
+      const note = pin.parentElement, open = !note.classList.contains('open');
+      viewerEl.querySelectorAll('.kw-note.open').forEach(x => x.classList.remove('open'));
+      note.classList.toggle('open', open);
+    } else if (chip) {
+      // Faccio lampeggiare la parola sul PDF.
+      div.querySelectorAll(`.hl-layer [data-id="${chip.dataset.id}"]`).forEach(x => {
+        x.classList.remove('focus'); void x.offsetWidth; x.classList.add('focus');
+        setTimeout(() => x.classList.remove('focus'), 3600);
+      });
+    }
+  });
+  layer.addEventListener('pointerdown', e => e.stopPropagation());
 }
 
 function hitHighlight(d, page, px, py) {
@@ -279,7 +367,7 @@ function wirePage(d, div, draw, canvas, opts, viewer) {
   const n = Number(div.dataset.page);
   // Tocco su una sottolineatura (senza selezionare) = la tolgo.
   div.addEventListener('click', e => {
-    if (viewer.zoneMode || e.target.closest('.ocr-btn')) return;
+    if (viewer.zoneMode || e.target.closest('.ocr-btn, .kw-layer')) return;
     if (!window.getSelection().isCollapsed) return;
     const box = div.getBoundingClientRect();
     const h = hitHighlight(d, n, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height);
