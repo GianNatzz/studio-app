@@ -707,26 +707,50 @@ function tabKeywords(d, $tab) {
   };
 }
 
-// Parole chiave del PDF: una sezione per ogni paragrafo, con tutte le sue parole chiave insieme.
+// Parole chiave del PDF: divise per capitolo; dentro, una sezione per ogni paragrafo (con la sua pagina).
 async function pdfKeywords(d, $tab) {
   $tab.innerHTML = '<div class="empty">Preparo le parole chiave…</div>';
   const pages = [...new Set(d.highlights.map(h => h.page))].sort((a, b) => a - b);
-  const blocks = [];
+  let chapters = [];
+  try { chapters = await pdfChapters(d); } catch (e) { console.error(e); }
+  const parts = new Map(); // capitolo → sezioni
+  let nParas = 0;
   for (const n of pages) {
     let paras = [];
     try { paras = await pdfParagraphs(d, n); } catch (e) { console.error(e); }
-    blocks.push({ n, groups: groupByPara(d.highlights.filter(h => h.page === n), paras) });
+    for (const g of groupByPara(d.highlights.filter(h => h.page === n), paras)) {
+      let ci = -1;
+      chapters.forEach((c, i) => { if (c.page < n || (c.page === n && c.y <= g.top + 0.003)) ci = i; });
+      if (!parts.has(ci)) parts.set(ci, []);
+      parts.get(ci).push({ n, g });
+      nParas++;
+    }
   }
-  const total = blocks.reduce((t, b) => t + b.groups.length, 0);
+  const lastPage = ci => (chapters[ci + 1] ? chapters[ci + 1].page - (chapters[ci + 1].y < 0.12 ? 1 : 0) : d.pages || '');
+  const title = ci => !chapters.length ? '' : ci < 0 ? 'Prima del primo capitolo' : chapters[ci].title;
+  const pagesOf = ci => ci < 0 ? '' : (lastPage(ci) && lastPage(ci) !== chapters[ci].page ? `pag. ${chapters[ci].page}–${lastPage(ci)}` : `pag. ${chapters[ci].page}`);
+  const cards = list => list.map(({ n, g }) => `<div class="card kw-para">
+      <div class="kw-para-words">${g.hs.filter(h => h.text && !h.zone).map(h => `<span class="keyword">${esc(h.text)}</span>`).join('')}</div>
+      ${g.hs.filter(h => h.zone).map(h => `<img class="thumb" data-thumb="${h.id}" alt="Zona evidenziata a pagina ${n}">`).join('')}
+      <a class="small kw-go" href="#/doc/${d.id}/testo/${n}/${g.hs[0].id}">pag. ${n} →</a>
+    </div>`).join('');
+  const keys = [...parts.keys()].sort((a, b) => a - b);
   $tab.innerHTML = `
-    <p class="muted small">Rileggi le parole chiave di ogni paragrafo e prova a ricordare i concetti. Tocca "vai" per tornare al punto esatto del PDF.</p>
-    <p class="muted small">${d.highlights.length} parole chiave in ${total} paragraf${total === 1 ? 'o' : 'i'}.</p>
-    ${blocks.map(b => `<h2>Pagina ${b.n}</h2>
-      ${b.groups.map(g => `<div class="card kw-para">
-        <div class="kw-para-words">${g.hs.filter(h => h.text && !h.zone).map(h => `<span class="keyword">${esc(h.text)}</span>`).join('')}</div>
-        ${g.hs.filter(h => h.zone).map(h => `<img class="thumb" data-thumb="${h.id}" alt="Zona evidenziata a pagina ${b.n}">`).join('')}
-        <a class="small kw-go" href="#/doc/${d.id}/testo/${b.n}/${g.hs[0].id}">vai →</a>
-      </div>`).join('')}`).join('')}`;
+    <p class="muted small">Rileggi le parole chiave di ogni paragrafo e prova a ricordare i concetti. Tocca "pag. →" per tornare al punto esatto del PDF.</p>
+    <p class="muted small">${d.highlights.length} parole chiave in ${nParas} paragraf${nParas === 1 ? 'o' : 'i'}${chapters.length ? `, ${keys.length} capitol${keys.length === 1 ? 'o' : 'i'}` : ''}.</p>
+    ${keys.map(ci => {
+      const list = parts.get(ci);
+      if (!chapters.length) {
+        // Nessun capitolo trovato: divido per pagina.
+        return [...new Set(list.map(x => x.n))].map(n => `<h2>Pagina ${n}</h2>${cards(list.filter(x => x.n === n))}`).join('');
+      }
+      const k = list.reduce((t, x) => t + x.g.hs.length, 0);
+      return `<section class="kw-chapter">
+        <h2>${esc(title(ci))}</h2>
+        <p class="muted small kw-chapter-meta">${[pagesOf(ci), `${k} parol${k === 1 ? 'a' : 'e'} chiave`].filter(Boolean).join(' · ')}</p>
+        ${cards(list)}
+      </section>`;
+    }).join('')}`;
   $tab.querySelectorAll('[data-thumb]').forEach(async img => {
     const src = await IDB.get(`thumb:${d.id}:${img.dataset.thumb}`);
     if (src) img.src = src; else img.remove();

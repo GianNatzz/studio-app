@@ -220,7 +220,7 @@ function addOcrButton(d, div, canvas, tl, opts) {
     try {
       const words = await ocrCanvas(canvas, s => { b.textContent = s; });
       await IDB.set(`ocr:${d.id}:${div.dataset.page}`, words);
-      paraCache.delete(d.id + ':' + div.dataset.page);
+      paraCache.delete(d.id + ':' + div.dataset.page); chapterCache.delete(d.id);
       buildOcrLayer(tl, words, div);
       b.remove();
       opts.onChange && opts.onChange();
@@ -293,6 +293,45 @@ async function pdfParagraphs(d, n) {
   const paras = parasFromRects(rs);
   paraCache.set(key, paras);
   return paras;
+}
+
+// Capitoli del PDF: dall'indice del PDF se c'è, altrimenti dalle righe che iniziano con "Cap. 1", "Capitolo 2"…
+// Restituisce [{ page, y, title }] in ordine.
+const chapterCache = new Map();
+async function pdfChapters(d) {
+  if (chapterCache.has(d.id)) return chapterCache.get(d.id);
+  const pdf = await getPdf(d.id);
+  const out = [];
+  const isCap = t => /^\s*cap(?:\.|itolo)\s*\d+/i.test(t);
+  const clean = t => t.replace(/\s+/g, ' ').trim();
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const page = await pdf.getPage(n);
+    const vp = page.getViewport({ scale: 1 });
+    const tc = await page.getTextContent();
+    if (tc.items.some(i => i.str && i.str.trim())) {
+      let line = '', y = null;
+      const flush = () => { if (isCap(line)) out.push({ page: n, y: y || 0, title: clean(line) }); line = ''; y = null; };
+      for (const i of tc.items) {
+        if (y === null && i.str.trim()) {
+          const fh = Math.hypot(i.transform[2], i.transform[3]) || i.height;
+          y = (vp.convertToViewportPoint(i.transform[4], i.transform[5])[1] - fh) / vp.height;
+        }
+        line += i.str;
+        if (i.hasEOL) flush();
+      }
+      flush();
+    } else {
+      // Pagina scansionata: uso le parole riconosciute (se l'hai trasformata in testo).
+      const words = (await IDB.get(`ocr:${d.id}:${n}`)) || [];
+      words.forEach((w, k) => {
+        if (!/^cap(?:\.|itolo)/i.test(w.t)) return;
+        const same = words.slice(k).filter(x => Math.abs(x.y - w.y) < w.h * 0.6).map(x => x.t).join(' ');
+        if (isCap(same)) out.push({ page: n, y: w.y, title: clean(same) });
+      });
+    }
+  }
+  chapterCache.set(d.id, out);
+  return out;
 }
 
 // Divido le sottolineature di una pagina per paragrafo (in ordine di lettura).
