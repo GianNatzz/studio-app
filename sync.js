@@ -56,9 +56,15 @@ async function syncNow() {
     if (error) throw error;
     const localT = db.updatedAt || 0;
     const remoteT = row ? (row.data.updatedAt || 0) : -1;
-    if (row && remoteT > localT) {
-      replaceDb(row.data);                      // un altro dispositivo ha dati più nuovi
-    } else if (!row || localT > remoteT) {
+    const localEmpty = !db.subjects.length && !db.docs.length && !db.cards.length;
+    if (row && (remoteT > localT || (localEmpty && !db.updatedAt))) {
+      replaceDb(row.data);                      // un altro dispositivo ha dati più nuovi (o qui è tutto vuoto)
+    } else if (!row || localT > remoteT || !remoteT) {
+      if (!db.updatedAt) {                      // dati mai datati: li dato ora, così gli altri dispositivi capiscono che sono questi
+        db.updatedAt = Date.now();
+        lastSaved = JSON.stringify(db);
+        localStorage.setItem(STORAGE_KEY, lastSaved);
+      }
       const { error: e2 } = await sb.from('studio').upsert({ user_id: syncUser.id, data: db, updated_at: new Date().toISOString() });
       if (e2) throw e2;
     }

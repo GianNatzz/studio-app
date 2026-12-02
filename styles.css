@@ -309,4 +309,9 @@ button, .btn { touch-action: manipulation; }   /* niente ritardo del doppio tocc
   .pdf-toolbar { top: calc(52px + env(safe-area-inset-top)); gap: 8px; }
   .seg button { padding: 8px 10px; }
   .review-actions { position: sticky; bottom: calc(62px + env(safe-area-inset-bottom)); background: var(--bg); padding: 8px 0; margin-top: 8px; }
+  /* Spazio per il riquadro di Netlify (alto 64px) sotto la barra */
+  .host-badge .tabbar { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  .host-badge body { padding-bottom: calc(126px + env(safe-area-inset-bottom)); }
+  .host-badge .review-actions { bottom: calc(126px + env(safe-area-inset-bottom)); }
+  .host-badge #toast { bottom: calc(140px + env(safe-area-inset-bottom)); }
 }
