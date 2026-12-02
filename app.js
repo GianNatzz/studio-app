@@ -134,6 +134,14 @@ function viewSubject(id) {
     }).join('')}</ul>` : `<div class="empty">Nessun testo. Incolla appunti, una pagina del libro o una dispensa.</div>`}
     <div class="card">
       <form id="new-doc">
+        <label>Carica un file</label>
+        <div class="row">
+          <label class="btn" style="margin:0">📎 Scegli file (PDF, Word, TXT)
+            <input type="file" id="file" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" hidden>
+          </label>
+          <span id="file-status" class="muted small"></span>
+        </div>
+        <p class="muted small">Oppure incolla il testo qui sotto. Dopo il caricamento puoi controllarlo e correggerlo prima di salvarlo.</p>
         <label for="t">Titolo</label>
         <input id="t" type="text" name="title" placeholder="es. Capitolo 3 – Il cuore" required>
         <label for="x">Testo</label>
@@ -146,6 +154,24 @@ function viewSubject(id) {
       <button class="link danger" id="del">Elimina materia</button>
     </div>`;
   document.getElementById('review').onclick = () => go('#/ripasso/materia/' + id);
+  document.getElementById('file').onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const $st = document.getElementById('file-status');
+    const form = document.getElementById('new-doc');
+    $st.textContent = 'Leggo "' + file.name + '"…';
+    try {
+      const text = await extractText(file, (p, n) => { $st.textContent = `Leggo pagina ${p} di ${n}…`; });
+      if (!text.trim()) throw new Error('nel file non c\'è testo leggibile. Se è una scansione (foto delle pagine), per ora non posso leggerla.');
+      form.text.value = text;
+      if (!form.title.value.trim()) form.title.value = file.name.replace(/\.[^.]+$/, '');
+      $st.textContent = `✓ Caricato (${text.length.toLocaleString('it-IT')} caratteri). Controlla e clicca "Aggiungi testo".`;
+    } catch (err) {
+      console.error(err);
+      $st.textContent = '✗ Non riesco a leggere il file: ' + err.message;
+    }
+    e.target.value = '';
+  };
   document.getElementById('new-doc').onsubmit = e => {
     e.preventDefault();
     const title = e.target.title.value.trim();
@@ -167,6 +193,61 @@ function viewSubject(id) {
     db.subjects = db.subjects.filter(x => x.id !== id);
     save(); go('#/');
   };
+}
+
+/* ---------- Lettura allegati (PDF, Word, TXT) ---------- */
+const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+const MAMMOTH = 'https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js';
+const loaded = {};
+function loadScript(src) {
+  return loaded[src] || (loaded[src] = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = res;
+    s.onerror = () => { delete loaded[src]; rej(new Error('serve la connessione a internet per leggere questo tipo di file')); };
+    document.head.appendChild(s);
+  }));
+}
+
+async function extractText(file, onProgress) {
+  const name = file.name.toLowerCase();
+  let text;
+  if (name.endsWith('.pdf') || file.type === 'application/pdf') text = await pdfText(file, onProgress);
+  else if (name.endsWith('.docx')) {
+    await loadScript(MAMMOTH);
+    text = (await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value;
+  } else if (name.endsWith('.doc')) throw new Error('il vecchio formato .doc non è supportato: salvalo come .docx o PDF');
+  else text = await file.text();
+  return cleanText(text);
+}
+
+async function pdfText(file, onProgress) {
+  await loadScript(PDFJS + 'pdf.min.js');
+  pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.js';
+  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+  const pages = [];
+  for (let p = 1; p <= pdf.numPages; p++) {
+    onProgress && onProgress(p, pdf.numPages);
+    const content = await (await pdf.getPage(p)).getTextContent();
+    let page = '';
+    for (const it of content.items) {
+      page += it.str;
+      if (it.hasEOL) page += '\n';
+    }
+    // Nei PDF ogni riga visiva finisce con un a capo: riuniamo le righe di uno stesso paragrafo
+    // (a capo non preceduto da punteggiatura finale), così il testo si legge bene anche sul telefono.
+    page = page.replace(/([^.:;!?\n])\n(?!\n)(?=\S)/g, (m, c) => c === '-' ? '-\n' : c + ' ');
+    pages.push(page);
+  }
+  return pages.join('\n\n');
+}
+
+function cleanText(t) {
+  return t.replace(/\r\n?/g, '\n')
+    .replace(/[ \t ]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/(\p{L})-\n(\p{Ll})/gu, '$1$2')   // parole spezzate a fine riga: "cellu-\nla" → "cellula"
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /* ---------- Testo: lettura, sottolineatura, parole chiave, flashcard ---------- */

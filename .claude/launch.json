@@ -2,9 +2,9 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "studio-app",
+      "name": "studio",
       "runtimeExecutable": "python3",
-      "runtimeArgs": ["-m", "http.server", "8000", "--directory", "/Users/gianv/Documents/studio-app"],
+      "runtimeArgs": ["-m", "http.server", "8000"],
       "port": 8000
     }
   ]
