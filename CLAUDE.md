@@ -1,6 +1,6 @@
 # Studio App
 
-Web app personale di studio (HTML/CSS/JS puro, nessuna build). Si apre con `python3 -m http.server 8000` nella cartella.
+Web app personale di studio (HTML/CSS/JS puro, nessuna build). Online su https://studio-app-q6ac.netlify.app (Netlify pubblica da sola ogni push su main di GitHub). Si apre con `python3 -m http.server 8000` nella cartella.
 I dati stanno nel `localStorage` del browser (chiave `studio-app-v1`); i file (PDF, HTML dei Word, OCR, miniature) in IndexedDB (`files.js`). Il backup si fa da "Backup" (export/import JSON, include i file).
 Sincronizzazione (`sync.js`): Supabase (progetto yxqrxgpwhjoljirdulav, tabella `studio` con tutto il db in `data`, bucket `files` con i file IDB in `<user_id>/<chiave con : → __>.bin|.json`). Vince la copia con `db.updatedAt` più recente. L'app è una PWA (`sw.js`, `manifest.webmanifest`): funziona offline; i file dell'app sono network-first, le librerie CDN cache-first.
 
