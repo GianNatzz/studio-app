@@ -418,9 +418,11 @@ async function fillReading(d, $el) {
 async function tabText(d, $tab) {
   $tab.innerHTML = `
     <p class="muted small">Seleziona parole o righe: vengono sottolineate subito. Tocca una parte sottolineata per toglierla, oppure usa ↶ Annulla.</p>
-    <div class="card reading ${d.kind === 'word' ? 'word-doc' : ''}" id="reading"></div>`;
+    <div class="card reading doc-scroll ${d.kind === 'word' ? 'word-doc' : ''}" id="reading"></div>`;
   const $r = document.getElementById('reading');
+  fitToScreen($r);
   if (!(await fillReading(d, $r))) return;
+  rememberTextPos(d, $r);
   $r.onclick = e => {
     const m = e.target.closest('mark');
     if (!m || !window.getSelection().isCollapsed) return;
@@ -452,8 +454,11 @@ async function tabPdf(d, $tab, focusPage, focusId) {
       <span class="muted small" id="pdf-hint">Seleziona parole o righe: vengono sottolineate subito. Tocca una sottolineatura per toglierla, oppure usa ↶ Annulla.</span>
     </div>
     <div id="viewer"></div>`;
-  const viewer = await mountPdfViewer(d, document.getElementById('viewer'), {
-    editable: true, focusPage, focusId, onChange: () => updateTabCounts(d)
+  const $v = document.getElementById('viewer');
+  $v.classList.add('doc-scroll');
+  fitToScreen($v);
+  const viewer = await mountPdfViewer(d, $v, {
+    editable: true, focusPage, focusId, remember: true, onChange: () => updateTabCounts(d)
   });
   if (!viewer) return;
   currentReading = { el: viewer.el, kind: 'pdf', doc: d, viewer, rerender: () => updateTabCounts(d) };
@@ -472,6 +477,31 @@ async function tabPdf(d, $tab, focusPage, focusId) {
     $h.textContent = 'Seleziona parole o righe: vengono sottolineate subito. Tocca una sottolineatura per toglierla, oppure usa ↶ Annulla.'; };
   $z.onclick = () => { viewer.setZoneMode(true); $z.classList.add('on'); $t.classList.remove('on');
     $h.textContent = 'Trascina un riquadro su una zona (schemi, immagini, pagine scansionate). Torna su "Sottolinea testo" per toglierne una toccandola.'; };
+}
+
+// Il documento occupa lo spazio rimasto sullo schermo e scorre da solo:
+// così titolo e schede (PDF, Parole chiave, Flashcard) restano sempre lì sopra.
+function fitToScreen(el) {
+  const fit = () => {
+    if (!document.body.contains(el)) { window.removeEventListener('resize', fit); return; }
+    const bar = document.querySelector('.tabbar');
+    const bottom = bar && getComputedStyle(bar).display !== 'none' ? bar.getBoundingClientRect().top : window.innerHeight;
+    const top = el.getBoundingClientRect().top + window.scrollY;
+    el.style.height = Math.max(260, bottom - top - 18) + 'px';
+  };
+  window.scrollTo(0, 0);
+  fit();
+  window.addEventListener('resize', fit);
+  setTimeout(fit, 300); // dopo che la barra degli strumenti ha preso la sua altezza
+}
+// Testo e Word: ricordo a che punto eri arrivato.
+function rememberTextPos(d, el) {
+  const key = 'studio-pos-' + d.id;
+  try { const p = JSON.parse(localStorage.getItem(key) || 'null'); if (p && p.frac) el.scrollTop = p.frac * (el.scrollHeight - el.clientHeight); } catch (e) { /* ok */ }
+  let t = null;
+  el.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(() => {
+    try { localStorage.setItem(key, JSON.stringify({ frac: el.scrollTop / Math.max(1, el.scrollHeight - el.clientHeight) })); } catch (e) { /* ok */ }
+  }, 300); }, { passive: true });
 }
 
 // Cerca una parola nel PDF e vai a una pagina.
@@ -509,9 +539,9 @@ function wirePdfFind(viewer) {
   $p.onchange = go;
   // Mostra in grigio la pagina in cui sei.
   let tick = null;
-  const onScroll = () => { if (!document.body.contains($p)) { window.removeEventListener('scroll', onScroll); return; }
-    if (!tick) tick = setTimeout(() => { tick = null; $p.placeholder = viewer.currentPage(); }, 150); };
-  window.addEventListener('scroll', onScroll, { passive: true });
+  const onScroll = () => { if (!tick) tick = setTimeout(() => { tick = null; $p.placeholder = viewer.currentPage(); }, 150); };
+  viewer.el.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
 }
 
 // Calcola la posizione (in caratteri) di un punto della selezione dentro il testo.
@@ -837,7 +867,7 @@ function tabCards(d, $tab, editingId) {
     slot.replaceWith(ref);
     refViewer = null;
     if (isPdf) {
-      mountPdfViewer(d, ref, { onCrop: onRefCrop }).then(v => { refViewer = v; });
+      mountPdfViewer(d, ref, { onCrop: onRefCrop, remember: true }).then(v => { refViewer = v; });
     } else { ref.classList.add('reading'); if (d.kind === 'word') ref.classList.add('word-doc'); fillReading(d, ref); }
   }
   if (refViewer) refViewer.setZoneMode(false);

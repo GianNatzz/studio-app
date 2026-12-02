@@ -58,12 +58,15 @@ async function mountPdfViewer(d, $el, opts = {}) {
     pages.push(div);
   }
 
+  // Il riquadro che scorre (il lettore stesso, il PDF accanto alle flashcard, o la finestra).
+  const scroller = () => $el.closest('.ref-doc, .modal-body, .doc-scroll');
   const viewer = {
     el: $el, doc: d, pages, zoneMode: false, zoom: 1,
     // Ingrandisce le pagine e le ridisegna nitide; resto sulla stessa pagina.
     setZoom(z) {
       if (z === viewer.zoom) return;
       const keep = viewer.currentPage();
+      const sc0 = scroller();
       viewer.zoom = z;
       $el.style.setProperty('--zoom', z);
       $el.classList.toggle('zoomed', z > 1);
@@ -73,18 +76,17 @@ async function mountPdfViewer(d, $el, opts = {}) {
         delete p.dataset.started; delete p.dataset.done;
         io.unobserve(p); io.observe(p);
       });
-      pages[keep - 1].scrollIntoView({ block: 'start' });
+      if (sc0) sc0.scrollTop += pages[keep - 1].getBoundingClientRect().top - sc0.getBoundingClientRect().top;
+      else pages[keep - 1].scrollIntoView({ block: 'start' });
     },
     redraw(pageNum) { (pageNum ? [pages[pageNum - 1]] : pages).forEach(p => p && p.dataset.done && drawHighlights(d, p, opts.focusId)); },
     setZoneMode(on) { viewer.zoneMode = on; $el.classList.toggle('zone-mode', on); },
     goToPage(n) {
       const p = pages[Math.max(1, Math.min(pages.length, n)) - 1];
       if (!p) return;
-      const tb = $el.closest('.ref-doc, .modal-body') ? null : document.querySelector('.pdf-toolbar');
-      if (!tb) { p.scrollIntoView({ block: 'start' }); return; }
-      // Lascio la pagina subito sotto la barra degli strumenti, non nascosta dietro.
-      const stuck = (parseFloat(getComputedStyle(tb).top) || 0) + tb.offsetHeight; // dove resta la barra quando scorri
-      window.scrollTo({ top: p.getBoundingClientRect().top + window.scrollY - stuck - 8 });
+      const sc = scroller();
+      if (sc) { sc.scrollTop += p.getBoundingClientRect().top - sc.getBoundingClientRect().top - 8; return; }
+      p.scrollIntoView({ block: 'start' });
     },
     // Cerca una parola in tutto il PDF: restituisce quante volte compare.
     async search(q) {
@@ -116,7 +118,7 @@ async function mountPdfViewer(d, $el, opts = {}) {
     },
     // La pagina più visibile in questo momento.
     currentPage() {
-      const sc = $el.closest('.ref-doc, .modal-body');
+      const sc = scroller();
       const view = sc ? sc.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
       let best = 1, bestH = 0;
       pages.forEach((p, i) => {
@@ -137,11 +139,17 @@ async function mountPdfViewer(d, $el, opts = {}) {
         div.insertAdjacentHTML('beforeend', `<div class="empty">Errore pagina: ${esc(err.message)}</div>`);
       });
     }
-  }), { rootMargin: '1200px 0px' });
+  }), { root: scroller(), rootMargin: '1200px 0px' });
   pages.forEach(p => io.observe(p));
 
   if (opts.focusPage && pages[opts.focusPage - 1]) {
     setTimeout(() => pages[opts.focusPage - 1].scrollIntoView({ block: 'start' }), 50);
+  } else if (opts.remember) {
+    restorePdfPos(viewer, scroller());
+  }
+  if (opts.remember && scroller()) {
+    let t = null;
+    scroller().addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(() => savePdfPos(viewer, scroller()), 300); }, { passive: true });
   }
   return viewer;
 }
@@ -429,4 +437,24 @@ function drawSearch(viewer, div) {
     k++; from = at + 1;
   }
   div.appendChild(layer);
+}
+
+/* ---------- Riprendi da dove avevi lasciato (salvato su questo dispositivo) ---------- */
+const posKey = id => 'studio-pos-' + id;
+function savePdfPos(viewer, sc) {
+  if (!sc) return;
+  const top = sc.getBoundingClientRect().top;
+  const i = viewer.pages.findIndex(p => p.getBoundingClientRect().bottom > top + 1);
+  if (i < 0) return;
+  const r = viewer.pages[i].getBoundingClientRect();
+  try { localStorage.setItem(posKey(viewer.doc.id), JSON.stringify({ page: i + 1, frac: Math.max(0, (top - r.top) / r.height) })); } catch (e) { /* ok */ }
+}
+function restorePdfPos(viewer, sc) {
+  let pos = null;
+  try { pos = JSON.parse(localStorage.getItem(posKey(viewer.doc.id)) || 'null'); } catch (e) { /* ok */ }
+  if (!pos || !sc) return;
+  const p = viewer.pages[pos.page - 1];
+  if (!p) return;
+  const r = p.getBoundingClientRect();
+  sc.scrollTop += r.top - sc.getBoundingClientRect().top + (pos.frac || 0) * r.height;
 }

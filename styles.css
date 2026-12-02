@@ -337,3 +337,9 @@ button, .btn { touch-action: manipulation; }   /* niente ritardo del doppio tocc
   .pdf-find label.inline input { width: 52px; }
   #f-count { white-space: nowrap; }
 }
+
+/* Documento che scorre nel suo riquadro (la pagina intorno resta ferma) */
+.doc-scroll { overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.pdf-viewer.doc-scroll { max-width: none; align-items: flex-start; padding: 2px 2px 24px; }
+.pdf-viewer.doc-scroll .pdf-page { width: calc(min(100%, 900px) * var(--zoom, 1)); margin: 0 auto; }
+.reading.doc-scroll { margin-bottom: 0; }
