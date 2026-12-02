@@ -93,7 +93,7 @@ button.danger { color: var(--bad); }
 button.link { border: none; background: none; color: var(--muted); padding: 4px; }
 button:disabled { opacity: .5; cursor: default; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-input[type=text], textarea {
+input[type=text], input[type=email], input[type=password], textarea {
   width: 100%; font: inherit; color: var(--text);
   background: var(--card); border: 1px solid var(--line);
   border-radius: 10px; padding: 10px 12px;
@@ -262,3 +262,8 @@ button.accent-btn { border-color: var(--accent); color: var(--accent); font-weig
 .doc-del { opacity: 0; color: var(--bad); padding: 6px 10px; font-size: 14px; transition: opacity .15s; }
 .list li:hover .doc-del, .doc-del:focus-visible { opacity: 1; }
 @media (hover: none) { .doc-del { opacity: 1; } }
+
+/* Sincronizzazione */
+.sync-badge { font-size: 12px; color: var(--muted); }
+.sync-badge.ok { color: var(--ok); }
+.sync-badge.error { color: var(--bad); }

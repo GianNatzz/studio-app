@@ -28,15 +28,40 @@ const UNDO_LIMIT = 100;
 const undoStack = [];
 let lastSaved = JSON.stringify(db);
 function save() {
-  const now = JSON.stringify(db);
+  let now = JSON.stringify(db);
   if (now !== lastSaved) {
+    // Ora dell'ultima modifica: serve alla sincronizzazione per capire quale copia è più recente.
+    db.updatedAt = Date.now();
+    now = JSON.stringify(db);
     undoStack.push(lastSaved);
     if (undoStack.length > UNDO_LIMIT) undoStack.shift();
     try { localStorage.setItem(STORAGE_KEY, now); lastSaved = now; }
     catch (e) { undoStack.pop(); alert('Impossibile salvare: ' + e.message); }
+    if (typeof scheduleSync === 'function') scheduleSync();
   }
   updateNav();
   updateUndo();
+}
+
+// Sostituisce i dati con quelli arrivati da un altro dispositivo (sincronizzazione).
+function replaceDb(data) {
+  try { localStorage.setItem(STORAGE_KEY + '-prima-della-sync', lastSaved); } catch (e) { /* copia di sicurezza, non indispensabile */ }
+  db = Object.assign(emptyDb(), data);
+  db.docs.forEach(d => { d.kind = d.kind || 'text'; d.highlights = d.highlights || []; });
+  lastSaved = JSON.stringify(db);
+  localStorage.setItem(STORAGE_KEY, lastSaved);
+  undoStack.length = 0;
+  updateNav();
+  updateUndo();
+  refreshView();
+}
+// Ridisegna la pagina senza perdere quello che si sta scrivendo in un campo.
+function refreshView() {
+  const a = document.activeElement;
+  if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT') && a.value) return;
+  const y = window.scrollY;
+  route();
+  window.scrollTo(0, y);
 }
 function updateUndo() {
   const b = document.getElementById('undo-btn');
@@ -56,8 +81,10 @@ function undo() {
   });
   db = Object.assign(emptyDb(), restored);
   db.docs.forEach(d => { d.kind = d.kind || 'text'; d.highlights = d.highlights || []; });
-  localStorage.setItem(STORAGE_KEY, prev);
-  lastSaved = prev;
+  db.updatedAt = Date.now();
+  lastSaved = JSON.stringify(db);
+  localStorage.setItem(STORAGE_KEY, lastSaved);
+  if (typeof scheduleSync === 'function') scheduleSync();
   updateNav();
   updateUndo();
   if (currentReading && currentReading.kind === 'pdf' && doc(currentReading.doc.id)) {
@@ -131,15 +158,20 @@ function cardsOfSubject(subjectId) {
 }
 /* I file di un documento eliminato non vengono cancellati subito (così "Annulla" può riportarlo indietro):
    li pulisco alla prossima apertura dell'app, quando non servono più a nessuno. */
+// Dice se un file dell'archivio serve ancora a qualche documento, sottolineatura o flashcard.
+function fileIsUsed() {
+  const docs = new Set(db.docs.map(d => d.id));
+  const hls = new Set(db.docs.flatMap(d => d.highlights.map(h => h.id)).filter(Boolean));
+  const imgs = new Set(db.cards.flatMap(c => [...(c.qImgs || []), ...(c.aImgs || [])]));
+  return k => {
+    const [type, docId, extra] = String(k).split(':');
+    return docs.has(docId) && !(type === 'thumb' && !hls.has(extra)) && !(type === 'img' && !imgs.has(extra));
+  };
+}
 async function cleanOrphanFiles() {
   try {
-    const docs = new Set(db.docs.map(d => d.id));
-    const hls = new Set(db.docs.flatMap(d => d.highlights.map(h => h.id)).filter(Boolean));
-    const imgs = new Set(db.cards.flatMap(c => [...(c.qImgs || []), ...(c.aImgs || [])]));
-    for (const k of await IDB.keys()) {
-      const [type, docId, extra] = String(k).split(':');
-      if (!docs.has(docId) || (type === 'thumb' && !hls.has(extra)) || (type === 'img' && !imgs.has(extra))) await IDB.del(k);
-    }
+    const used = fileIsUsed();
+    for (const k of await IDB.keys()) if (!used(k)) await IDB.del(k);
   } catch (e) { console.error(e); }
 }
 
@@ -989,6 +1021,7 @@ function viewSettings() {
   $app.innerHTML = `
     <a href="#/" class="small">← Home</a>
     <h1>⚙︎ Impostazioni</h1>
+    ${typeof syncCardHtml === 'function' ? syncCardHtml() : ''}
     <div class="card">
       <h2 style="margin-top:0">Intelligenza artificiale (Claude)</h2>
       <p class="small">Serve per <b>✨ Genera con AI</b> e per restringere il <b>ritaglio della risposta</b> alla parte che risponde alla domanda.
@@ -1009,6 +1042,7 @@ function viewSettings() {
       <textarea id="style" class="big" placeholder="Esempio:&#10;DOMANDA: Cos'è il patrimonio netto?&#10;RISPOSTA: È la differenza tra attività e passività.">${esc(aiStyleNotes())}</textarea>
       <div class="row" style="margin-top:10px"><button class="primary" id="style-save">Salva</button><span class="muted small" id="style-status"></span></div>
     </div>`;
+  if (typeof wireSyncCard === 'function') wireSyncCard();
   const $ks = document.getElementById('k-status');
   document.getElementById('k-save').onclick = () => {
     const v = document.getElementById('k').value.trim();
