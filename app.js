@@ -434,13 +434,20 @@ async function tabPdf(d, $tab, focusPage, focusId) {
   $tab.innerHTML = `
     <div class="pdf-toolbar">
       <div class="seg">
-        <button type="button" class="on" id="m-text">✏️ Sottolinea testo</button>
-        <button type="button" id="m-zone">▭ Evidenzia zona</button>
+        <button type="button" class="on" id="m-text">✏️ <span class="lbl-long">Sottolinea </span>testo</button>
+        <button type="button" id="m-zone">▭ <span class="lbl-long">Evidenzia </span>zona</button>
       </div>
       <div class="seg zoom" title="Ingrandisci o rimpicciolisci il PDF">
         <button type="button" id="z-out" aria-label="Rimpicciolisci">−</button>
         <button type="button" id="z-val" aria-label="Adatta alla larghezza">100%</button>
         <button type="button" id="z-in" aria-label="Ingrandisci">+</button>
+      </div>
+      <div class="pdf-find">
+        <input type="search" id="f-q" placeholder="🔍 Cerca nel PDF" enterkeyhint="search" autocomplete="off">
+        <span class="muted small" id="f-count"></span>
+        <button type="button" id="f-prev" aria-label="Risultato precedente" disabled>‹</button>
+        <button type="button" id="f-next" aria-label="Risultato successivo" disabled>›</button>
+        <label class="inline small"><span class="lbl-long">Pag.</span><span class="lbl-short">p.</span> <input type="number" id="f-page" min="1" max="${d.pages || 1}" inputmode="numeric" enterkeyhint="go" placeholder="1"><span class="of-pages"> / ${d.pages || '?'}</span></label>
       </div>
       <span class="muted small" id="pdf-hint">Seleziona parole o righe: vengono sottolineate subito. Tocca una sottolineatura per toglierla, oppure usa ↶ Annulla.</span>
     </div>
@@ -460,10 +467,51 @@ async function tabPdf(d, $tab, focusPage, focusId) {
   document.getElementById('z-in').onclick = () => setZ(viewer.zoom + 0.25);
   document.getElementById('z-out').onclick = () => setZ(viewer.zoom - 0.25);
   $zv.onclick = () => setZ(1);
+  wirePdfFind(viewer);
   $t.onclick = () => { viewer.setZoneMode(false); $t.classList.add('on'); $z.classList.remove('on');
     $h.textContent = 'Seleziona parole o righe: vengono sottolineate subito. Tocca una sottolineatura per toglierla, oppure usa ↶ Annulla.'; };
   $z.onclick = () => { viewer.setZoneMode(true); $z.classList.add('on'); $t.classList.remove('on');
     $h.textContent = 'Trascina un riquadro su una zona (schemi, immagini, pagine scansionate). Torna su "Sottolinea testo" per toglierne una toccandola.'; };
+}
+
+// Cerca una parola nel PDF e vai a una pagina.
+function wirePdfFind(viewer) {
+  const $q = document.getElementById('f-q'), $c = document.getElementById('f-count');
+  const $prev = document.getElementById('f-prev'), $next = document.getElementById('f-next'), $p = document.getElementById('f-page');
+  let lastQ = '', timer = null;
+  const show = () => {
+    const n = viewer.hits.length;
+    $c.textContent = !viewer.searchQ ? '' : n ? `${viewer.hitIndex + 1}/${n}` : 'nessuno';
+    $prev.disabled = $next.disabled = n < 2;
+  };
+  const run = async () => {
+    const q = $q.value;
+    if (q.trim() === lastQ) return;
+    lastQ = q.trim();
+    if (lastQ) $c.textContent = 'cerco…';
+    const n = await viewer.search(q);
+    if (q.trim() !== lastQ) return; // nel frattempo hai scritto altro
+    if (n) await viewer.goToHit(0);
+    show();
+  };
+  $q.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 350); };
+  $q.onkeydown = async e => {
+    if (e.key === 'Enter') {
+      e.preventDefault(); clearTimeout(timer);
+      if ($q.value.trim() !== lastQ) await run();
+      else if (viewer.hits.length) { await viewer.goToHit(viewer.hitIndex + (e.shiftKey ? -1 : 1)); show(); }
+    } else if (e.key === 'Escape') { $q.value = ''; run(); }
+  };
+  $next.onclick = async () => { await viewer.goToHit(viewer.hitIndex + 1); show(); };
+  $prev.onclick = async () => { await viewer.goToHit(viewer.hitIndex - 1); show(); };
+  const go = () => { const n = parseInt($p.value, 10); if (n) { viewer.goToPage(n); $p.value = ''; $p.blur(); } };
+  $p.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+  $p.onchange = go;
+  // Mostra in grigio la pagina in cui sei.
+  let tick = null;
+  const onScroll = () => { if (!document.body.contains($p)) { window.removeEventListener('scroll', onScroll); return; }
+    if (!tick) tick = setTimeout(() => { tick = null; $p.placeholder = viewer.currentPage(); }, 150); };
+  window.addEventListener('scroll', onScroll, { passive: true });
 }
 
 // Calcola la posizione (in caratteri) di un punto della selezione dentro il testo.

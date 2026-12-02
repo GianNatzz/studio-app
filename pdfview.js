@@ -77,6 +77,43 @@ async function mountPdfViewer(d, $el, opts = {}) {
     },
     redraw(pageNum) { (pageNum ? [pages[pageNum - 1]] : pages).forEach(p => p && p.dataset.done && drawHighlights(d, p, opts.focusId)); },
     setZoneMode(on) { viewer.zoneMode = on; $el.classList.toggle('zone-mode', on); },
+    goToPage(n) {
+      const p = pages[Math.max(1, Math.min(pages.length, n)) - 1];
+      if (!p) return;
+      const tb = $el.closest('.ref-doc, .modal-body') ? null : document.querySelector('.pdf-toolbar');
+      if (!tb) { p.scrollIntoView({ block: 'start' }); return; }
+      // Lascio la pagina subito sotto la barra degli strumenti, non nascosta dietro.
+      const stuck = (parseFloat(getComputedStyle(tb).top) || 0) + tb.offsetHeight; // dove resta la barra quando scorri
+      window.scrollTo({ top: p.getBoundingClientRect().top + window.scrollY - stuck - 8 });
+    },
+    // Cerca una parola in tutto il PDF: restituisce quante volte compare.
+    async search(q) {
+      viewer.searchQ = fold(q.trim().replace(/\s+/g, ' '));
+      viewer.hits = []; viewer.hitIndex = -1;
+      pages.forEach(p => { const l = p.querySelector('.search-layer'); if (l) l.remove(); });
+      if (!viewer.searchQ) return 0;
+      const texts = await pageTexts(viewer);
+      texts.forEach((t, i) => {
+        let from = 0, k = 0, at;
+        while ((at = t.indexOf(viewer.searchQ, from)) !== -1) { viewer.hits.push({ page: i + 1, k: k++ }); from = at + 1; }
+      });
+      pages.forEach(p => p.dataset.done && drawSearch(viewer, p));
+      return viewer.hits.length;
+    },
+    // Va al risultato numero i (e lo evidenzia).
+    async goToHit(i) {
+      if (!viewer.hits.length) return;
+      viewer.hitIndex = (i + viewer.hits.length) % viewer.hits.length;
+      const h = viewer.hits[viewer.hitIndex];
+      const p = pages[h.page - 1];
+      if (!p.dataset.done) {
+        p.scrollIntoView({ block: 'start' });
+        for (let t = 0; t < 100 && !p.dataset.done; t++) await new Promise(r => setTimeout(r, 100));
+      }
+      pages.forEach(x => x.dataset.done && drawSearch(viewer, x));
+      const cur = p.querySelector('.search-layer .cur');
+      (cur || p).scrollIntoView({ block: 'center' });
+    },
     // La pagina più visibile in questo momento.
     currentPage() {
       const sc = $el.closest('.ref-doc, .modal-body');
@@ -142,6 +179,7 @@ async function renderPage(pdf, d, div, opts, viewer) {
   }
   div.dataset.done = '1';
   drawHighlights(d, div, opts.focusId);
+  if (viewer.searchQ) drawSearch(viewer, div);
   if (opts.editable) wirePage(d, div, draw, canvas, opts, viewer);
   else if (opts.onCrop) attachDrag(div, draw, z => opts.onCrop(canvas, z, Number(div.dataset.page), div));
 }
@@ -327,4 +365,68 @@ function highlightPdfSelection(viewer) {
   if (added) save();
   sel.removeAllRanges();
   return added;
+}
+
+/* ---------- Cerca nel PDF ---------- */
+// Minuscole e senza accenti, lettera per lettera (la lunghezza del testo resta uguale).
+const fold = t => Array.from(t, c => (c.normalize('NFD')[0] || c).toLowerCase()).join('').replace(/’/g, "'");
+
+// Testo di ogni pagina (anche quello riconosciuto dalle scansioni), letto una volta sola.
+async function pageTexts(viewer) {
+  if (viewer._texts) return viewer._texts;
+  const pdf = await getPdf(viewer.doc.id);
+  const out = [];
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const tc = await (await pdf.getPage(n)).getTextContent();
+    let t = tc.items.map(i => i.str + (i.hasEOL ? ' ' : '')).join('');
+    if (!t.trim()) {
+      const w = await IDB.get(`ocr:${viewer.doc.id}:${n}`);
+      if (w) t = w.map(x => x.t).join(' ');
+    }
+    out.push(fold(t));
+  }
+  return (viewer._texts = out);
+}
+
+// Evidenzia sulla pagina i punti in cui compare la parola cercata.
+function drawSearch(viewer, div) {
+  let layer = div.querySelector('.search-layer');
+  if (layer) layer.remove();
+  const q = viewer.searchQ, tl = div.querySelector('.textLayer');
+  if (!q || !tl) return;
+  // Testo della pagina come lo mostra il livello di testo (gli "a capo" contano come spazio).
+  const map = []; let text = '';
+  const walk = document.createTreeWalker(tl, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    if (node.nodeType === 3) { for (let i = 0; i < node.data.length; i++) map.push([node, i]); text += node.data; }
+    else if (node.tagName === 'BR') { map.push(null); text += ' '; }
+  }
+  text = fold(text);
+  const n = Number(div.dataset.page), cur = viewer.hits[viewer.hitIndex];
+  layer = document.createElement('div');
+  layer.className = 'search-layer';
+  const box = div.getBoundingClientRect();
+  let from = 0, k = 0, at;
+  while ((at = text.indexOf(q, from)) !== -1) {
+    let a = at, b = at + q.length - 1;
+    while (a <= b && !map[a]) a++;
+    while (b >= a && !map[b]) b--;
+    if (a <= b) {
+      const r = document.createRange();
+      r.setStart(map[a][0], map[a][1]);
+      r.setEnd(map[b][0], map[b][1] + 1);
+      const isCur = cur && cur.page === n && cur.k === k;
+      for (const rc of r.getClientRects()) {
+        const el = document.createElement('div');
+        if (isCur) el.className = 'cur';
+        Object.assign(el.style, {
+          left: ((rc.left - box.left) / box.width * 100) + '%', top: ((rc.top - box.top) / box.height * 100) + '%',
+          width: (rc.width / box.width * 100) + '%', height: (rc.height / box.height * 100) + '%'
+        });
+        layer.appendChild(el);
+      }
+    }
+    k++; from = at + 1;
+  }
+  div.appendChild(layer);
 }

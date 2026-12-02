@@ -93,7 +93,7 @@ button.danger { color: var(--bad); }
 button.link { border: none; background: none; color: var(--muted); padding: 4px; }
 button:disabled { opacity: .5; cursor: default; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-input[type=text], input[type=email], input[type=password], input[type=number], textarea {
+input[type=text], input[type=email], input[type=password], input[type=number], input[type=search], textarea {
   width: 100%; font: inherit; color: var(--text);
   background: var(--card); border: 1px solid var(--line);
   border-radius: 10px; padding: 10px 12px;
@@ -314,4 +314,26 @@ button, .btn { touch-action: manipulation; }   /* niente ritardo del doppio tocc
   .host-badge body { padding-bottom: calc(126px + env(safe-area-inset-bottom)); }
   .host-badge .review-actions { bottom: calc(126px + env(safe-area-inset-bottom)); }
   .host-badge #toast { bottom: calc(140px + env(safe-area-inset-bottom)); }
+}
+
+/* Cerca nel PDF e vai a pagina */
+.pdf-find { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; flex-basis: 100%; }
+.pdf-find input[type=search] { flex: 1; min-width: 150px; width: auto; padding: 8px 12px; }
+.pdf-find button { min-width: 40px; padding: 8px 10px; font-weight: 700; }
+.pdf-find label.inline input { width: 64px; padding: 8px; }
+.search-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.search-layer div { position: absolute; background: rgba(255, 150, 0, .22); outline: 1px solid rgba(255, 140, 0, .55); border-radius: 2px; }
+.search-layer div.cur { background: rgba(255, 110, 0, .42); outline: 2px solid #f97316; }
+
+.lbl-short { display: none; }
+@media (max-width: 700px) {
+  .lbl-long { display: none; }
+  .lbl-short { display: inline; }
+  .pdf-toolbar { gap: 6px; padding: 6px 0 8px; }
+  .pdf-find { gap: 4px; flex-wrap: nowrap; }
+  .pdf-find input[type=search] { flex: 1 1 0; width: 0; min-width: 0; padding: 8px 10px; }
+  .pdf-find .of-pages { display: none; }
+  .pdf-find button { min-width: 36px; padding: 8px 6px; }
+  .pdf-find label.inline input { width: 52px; }
+  #f-count { white-space: nowrap; }
 }
