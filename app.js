@@ -12,8 +12,9 @@ function load() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return emptyDb();
-    const db = JSON.parse(raw);
-    return Object.assign(emptyDb(), db);
+    const data = Object.assign(emptyDb(), JSON.parse(raw));
+    data.docs.forEach(d => { d.kind = d.kind || 'text'; d.highlights = d.highlights || []; });
+    return data;
   } catch (e) {
     console.error(e);
     return emptyDb();
@@ -58,6 +59,7 @@ const doc = id => db.docs.find(d => d.id === id);
 const docsOf = subjectId => db.docs.filter(d => d.subjectId === subjectId);
 const cardsOfDoc = docId => db.cards.filter(c => c.docId === docId);
 const isDue = c => c.due && c.due <= todayStr();
+const KIND_ICON = { pdf: '📕', word: '📘', text: '📝' };
 function dueCards(filter) {
   return db.cards.filter(c => isDue(c) && (!filter || filter(c)))
     .sort((a, b) => a.due.localeCompare(b.due) || a.created.localeCompare(b.created));
@@ -66,15 +68,22 @@ function cardsOfSubject(subjectId) {
   const ids = new Set(docsOf(subjectId).map(d => d.id));
   return db.cards.filter(c => ids.has(c.docId));
 }
+async function deleteDocData(d) {
+  delete pdfCache[d.id];
+  await IDB.delPrefix('file:' + d.id);
+  await IDB.delPrefix('html:' + d.id);
+  await IDB.delPrefix('ocr:' + d.id + ':');
+  await IDB.delPrefix('thumb:' + d.id + ':');
+}
 
 /* ---------- Router ---------- */
 function route() {
   hideHighlightBtn();
-  const parts = location.hash.replace(/^#\/?/, '').split('/');
-  const [view, id, tab] = parts;
+  const [view, id, tab, extra, extra2] = location.hash.replace(/^#\/?/, '').split('/');
   updateNav();
+  $app.classList.toggle('wide', view === 'doc');
   if (view === 'materia' && subject(id)) return viewSubject(id);
-  if (view === 'doc' && doc(id)) return viewDoc(id, tab || 'testo');
+  if (view === 'doc' && doc(id)) return viewDoc(id, tab || 'testo', extra, extra2);
   if (view === 'ripasso') return viewReview(id, tab);
   if (view === 'backup') return viewBackup();
   return viewHome();
@@ -98,7 +107,7 @@ function viewHome() {
     ${subjects.length ? `<ul class="list">${subjects.map(s => {
       const d = cardsOfSubject(s.id).filter(isDue).length;
       return `<li><a class="grow" href="#/materia/${s.id}">${esc(s.name)}</a>
-        <span class="muted small">${docsOf(s.id).length} testi</span>
+        <span class="muted small">${docsOf(s.id).length} documenti</span>
         ${d ? `<span class="badge">${d}</span>` : ''}</li>`;
     }).join('')}</ul>` : `<div class="empty">Nessuna materia. Creane una qui sotto.</div>`}
     <form id="new-subject" class="row" style="margin-top:12px">
@@ -118,7 +127,7 @@ function viewHome() {
 /* ---------- Materia ---------- */
 function viewSubject(id) {
   const s = subject(id);
-  const docs = docsOf(id).sort((a, b) => b.created.localeCompare(a.created));
+  const docs = docsOf(id).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0) || b.created.localeCompare(a.created));
   const due = cardsOfSubject(id).filter(isDue).length;
   $app.innerHTML = `
     <a href="#/" class="small">← Materie</a>
@@ -126,29 +135,32 @@ function viewSubject(id) {
     <div class="row">
       <button class="primary" id="review" ${due ? '' : 'disabled'}>Ripassa questa materia (${due})</button>
     </div>
-    <h2>Testi</h2>
+    <h2>Documenti</h2>
     ${docs.length ? `<ul class="list">${docs.map(d => {
       const n = cardsOfDoc(d.id).length;
-      return `<li><a class="grow" href="#/doc/${d.id}">${esc(d.title)}</a>
-        <span class="muted small">${d.highlights.length} parole chiave · ${n} flashcard</span></li>`;
-    }).join('')}</ul>` : `<div class="empty">Nessun testo. Incolla appunti, una pagina del libro o una dispensa.</div>`}
+      return `<li><a class="grow" href="#/doc/${d.id}">${KIND_ICON[d.kind] || ''} ${esc(d.title)}</a>
+        <span class="muted small">${d.highlights.length} sottolineature · ${n} flashcard</span></li>`;
+    }).join('')}</ul>` : `<div class="empty">Nessun documento. Carica un PDF o un Word, oppure incolla il testo.</div>`}
     <div class="card">
+      <h2 style="margin-top:0">Carica un file</h2>
+      <p class="muted small">PDF (anche scansionati) e Word si aprono così come sono: sottolinei direttamente sul file.</p>
+      <div class="row">
+        <label class="btn primary" style="margin:0">📎 Scegli PDF o Word
+          <input type="file" id="file" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" hidden>
+        </label>
+        <span id="file-status" class="muted small"></span>
+      </div>
+    </div>
+    <details class="card">
+      <summary><b>Oppure incolla del testo</b></summary>
       <form id="new-doc">
-        <label>Carica un file</label>
-        <div class="row">
-          <label class="btn" style="margin:0">📎 Scegli file (PDF, Word, TXT)
-            <input type="file" id="file" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" hidden>
-          </label>
-          <span id="file-status" class="muted small"></span>
-        </div>
-        <p class="muted small">Oppure incolla il testo qui sotto. Dopo il caricamento puoi controllarlo e correggerlo prima di salvarlo.</p>
         <label for="t">Titolo</label>
-        <input id="t" type="text" name="title" placeholder="es. Capitolo 3 – Il cuore" required>
+        <input id="t" type="text" name="title" placeholder="es. Appunti lezione 3" required>
         <label for="x">Testo</label>
         <textarea id="x" class="big" name="text" placeholder="Incolla qui il testo…" required></textarea>
         <div class="row" style="margin-top:12px"><button class="primary">Aggiungi testo</button></div>
       </form>
-    </div>
+    </details>
     <div class="row" style="margin-top:24px">
       <button class="link" id="rename">Rinomina materia</button>
       <button class="link danger" id="del">Elimina materia</button>
@@ -156,147 +168,176 @@ function viewSubject(id) {
   document.getElementById('review').onclick = () => go('#/ripasso/materia/' + id);
   document.getElementById('file').onchange = async e => {
     const file = e.target.files[0];
+    e.target.value = '';
     if (!file) return;
     const $st = document.getElementById('file-status');
-    const form = document.getElementById('new-doc');
-    $st.textContent = 'Leggo "' + file.name + '"…';
+    $st.textContent = 'Carico "' + file.name + '"…';
     try {
-      const text = await extractText(file, (p, n) => { $st.textContent = `Leggo pagina ${p} di ${n}…`; });
-      if (!text.trim()) throw new Error('nel file non c\'è testo leggibile. Se è una scansione (foto delle pagine), per ora non posso leggerla.');
-      form.text.value = text;
-      if (!form.title.value.trim()) form.title.value = file.name.replace(/\.[^.]+$/, '');
-      $st.textContent = `✓ Caricato (${text.length.toLocaleString('it-IT')} caratteri). Controlla e clicca "Aggiungi testo".`;
+      const d = await importFile(file, id);
+      go('#/doc/' + d.id);
     } catch (err) {
       console.error(err);
-      $st.textContent = '✗ Non riesco a leggere il file: ' + err.message;
+      $st.textContent = '✗ Non riesco a caricare il file: ' + err.message;
     }
-    e.target.value = '';
   };
   document.getElementById('new-doc').onsubmit = e => {
     e.preventDefault();
     const title = e.target.title.value.trim();
     const text = e.target.text.value.replace(/\r\n/g, '\n');
     if (!title || !text.trim()) return;
-    const d = { id: uid(), subjectId: id, title, text, highlights: [], created: todayStr() };
-    db.docs.push(d); save(); go('#/doc/' + d.id);
+    const d = newDoc(id, 'text', title, { text });
+    save(); go('#/doc/' + d.id);
   };
   document.getElementById('rename').onclick = () => {
     const n = prompt('Nuovo nome della materia', s.name);
     if (n && n.trim()) { s.name = n.trim(); save(); route(); }
   };
-  document.getElementById('del').onclick = () => {
+  document.getElementById('del').onclick = async () => {
     const nd = docsOf(id).length, nc = cardsOfSubject(id).length;
-    if (!confirm(`Eliminare "${s.name}" con ${nd} testi e ${nc} flashcard? Non si può annullare.`)) return;
-    const ids = new Set(docsOf(id).map(d => d.id));
+    if (!confirm(`Eliminare "${s.name}" con ${nd} documenti e ${nc} flashcard? Non si può annullare.`)) return;
+    const docs = docsOf(id);
+    const ids = new Set(docs.map(d => d.id));
     db.cards = db.cards.filter(c => !ids.has(c.docId));
     db.docs = db.docs.filter(d => d.subjectId !== id);
     db.subjects = db.subjects.filter(x => x.id !== id);
-    save(); go('#/');
+    save();
+    for (const d of docs) await deleteDocData(d);
+    go('#/');
   };
 }
 
-/* ---------- Lettura allegati (PDF, Word, TXT) ---------- */
-const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
-const MAMMOTH = 'https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js';
-const loaded = {};
-function loadScript(src) {
-  return loaded[src] || (loaded[src] = new Promise((res, rej) => {
-    const s = document.createElement('script');
-    s.src = src; s.onload = res;
-    s.onerror = () => { delete loaded[src]; rej(new Error('serve la connessione a internet per leggere questo tipo di file')); };
-    document.head.appendChild(s);
-  }));
+function newDoc(subjectId, kind, title, extra) {
+  const d = Object.assign({ id: uid(), subjectId, kind, title, text: '', highlights: [], created: todayStr(), createdAt: Date.now() }, extra);
+  db.docs.push(d);
+  return d;
 }
 
-async function extractText(file, onProgress) {
+async function importFile(file, subjectId) {
   const name = file.name.toLowerCase();
-  let text;
-  if (name.endsWith('.pdf') || file.type === 'application/pdf') text = await pdfText(file, onProgress);
-  else if (name.endsWith('.docx')) {
-    await loadScript(MAMMOTH);
-    text = (await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value;
-  } else if (name.endsWith('.doc')) throw new Error('il vecchio formato .doc non è supportato: salvalo come .docx o PDF');
-  else text = await file.text();
-  return cleanText(text);
-}
-
-async function pdfText(file, onProgress) {
-  await loadScript(PDFJS + 'pdf.min.js');
-  pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.js';
-  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
-  const pages = [];
-  for (let p = 1; p <= pdf.numPages; p++) {
-    onProgress && onProgress(p, pdf.numPages);
-    const content = await (await pdf.getPage(p)).getTextContent();
-    let page = '';
-    for (const it of content.items) {
-      page += it.str;
-      if (it.hasEOL) page += '\n';
-    }
-    // Nei PDF ogni riga visiva finisce con un a capo: riuniamo le righe di uno stesso paragrafo
-    // (a capo non preceduto da punteggiatura finale), così il testo si legge bene anche sul telefono.
-    page = page.replace(/([^.:;!?\n])\n(?!\n)(?=\S)/g, (m, c) => c === '-' ? '-\n' : c + ' ');
-    pages.push(page);
+  const title = file.name.replace(/\.[^.]+$/, '');
+  askPersistentStorage();
+  if (name.endsWith('.pdf') || file.type === 'application/pdf') {
+    const buf = await file.arrayBuffer();
+    await loadPdfJs();
+    const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise; // controllo che sia un PDF valido
+    const d = newDoc(subjectId, 'pdf', title, { pages: pdf.numPages });
+    await IDB.set('file:' + d.id, buf);
+    save();
+    return d;
   }
-  return pages.join('\n\n');
+  if (name.endsWith('.docx')) {
+    const html = await wordToHtml(file);
+    const d = newDoc(subjectId, 'word', title, { text: htmlToText(html) });
+    await IDB.set('html:' + d.id, html);
+    save();
+    return d;
+  }
+  if (name.endsWith('.doc')) throw new Error('il vecchio formato .doc non è supportato: salvalo come .docx o PDF');
+  const text = cleanText(await file.text());
+  if (!text) throw new Error('il file è vuoto');
+  const d = newDoc(subjectId, 'text', title, { text });
+  save();
+  return d;
 }
 
-function cleanText(t) {
-  return t.replace(/\r\n?/g, '\n')
-    .replace(/[ \t ]+/g, ' ')
-    .replace(/ *\n */g, '\n')
-    .replace(/(\p{L})-\n(\p{Ll})/gu, '$1$2')   // parole spezzate a fine riga: "cellu-\nla" → "cellula"
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-/* ---------- Testo: lettura, sottolineatura, parole chiave, flashcard ---------- */
-function viewDoc(id, tab) {
+/* ---------- Documento: lettura, sottolineatura, parole chiave, flashcard ---------- */
+function viewDoc(id, tab, extra, extra2) {
   const d = doc(id);
   const s = subject(d.subjectId);
   const n = cardsOfDoc(id).length;
-  const tabs = [['testo', 'Testo'], ['parole', `Parole chiave (${d.highlights.length})`], ['flashcard', `Flashcard (${n})`]];
+  const tabs = [['testo', d.kind === 'pdf' ? 'PDF' : 'Testo'], ['parole', `Parole chiave (${d.highlights.length})`], ['flashcard', `Flashcard (${n})`]];
   $app.innerHTML = `
     <a href="#/materia/${s.id}" class="small">← ${esc(s.name)}</a>
-    <h1>${esc(d.title)}</h1>
-    <div class="tabs">${tabs.map(([k, l]) => `<a href="#/doc/${id}/${k}" class="${k === tab ? 'active' : ''}">${l}</a>`).join('')}</div>
+    <h1>${KIND_ICON[d.kind] || ''} ${esc(d.title)}</h1>
+    <div class="tabs">${tabs.map(([k, l]) => `<a href="#/doc/${id}/${k}" class="${k === tab ? 'active' : ''}">${l}</a>`).join('')}
+      <a href="#/doc/${id}/modifica" class="${tab === 'modifica' ? 'active' : ''}">⚙︎</a></div>
     <div id="tab"></div>`;
   const $tab = document.getElementById('tab');
   if (tab === 'parole') return tabKeywords(d, $tab);
   if (tab === 'flashcard') return tabCards(d, $tab);
   if (tab === 'modifica') return tabEdit(d, $tab);
+  if (d.kind === 'pdf') return tabPdf(d, $tab, Number(extra) || 0, extra2);
   return tabText(d, $tab);
 }
 
-function renderMarked(text, highlights) {
-  const hs = highlights.slice().sort((a, b) => a.s - b.s);
-  let out = '', pos = 0;
-  hs.forEach((h, i) => {
-    out += esc(text.slice(pos, h.s));
-    out += `<mark data-i="${highlights.indexOf(h)}">${esc(text.slice(h.s, h.e))}</mark>`;
-    pos = h.e;
-  });
-  return out + esc(text.slice(pos));
+function updateTabCounts(d) {
+  const a = document.querySelector(`.tabs a[href="#/doc/${d.id}/parole"]`);
+  if (a) a.textContent = `Parole chiave (${d.highlights.length})`;
 }
 
-function tabText(d, $tab) {
+/* Testo e Word: le sottolineature sono posizioni (in caratteri) nel testo del documento. */
+function markRanges(root, highlights) {
+  const hs = highlights.map((h, i) => ({ s: h.s, e: h.e, i })).sort((a, b) => a.s - b.s);
+  if (!hs.length) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  let node;
+  while ((node = walker.nextNode())) nodes.push(node);
+  let pos = 0;
+  for (const tn of nodes) {
+    const start = pos, end = pos + tn.data.length;
+    pos = end;
+    const parts = hs.filter(h => h.s < end && h.e > start).reverse();
+    let cur = tn;
+    for (const h of parts) {
+      const a = Math.max(h.s, start) - start, b = Math.min(h.e, end) - start;
+      if (b < cur.data.length) cur.splitText(b);
+      const mid = a > 0 ? cur.splitText(a) : cur;
+      const m = document.createElement('mark');
+      m.dataset.i = h.i;
+      mid.parentNode.insertBefore(m, mid);
+      m.appendChild(mid);
+    }
+  }
+}
+
+async function fillReading(d, $el) {
+  if (d.kind === 'word') {
+    const html = await IDB.get('html:' + d.id);
+    if (html == null) { $el.innerHTML = '<div class="empty">Il file Word non è più in questo browser. Reimporta un backup o ricaricalo.</div>'; return false; }
+    $el.innerHTML = html;
+  } else {
+    $el.textContent = d.text;
+  }
+  markRanges($el, d.highlights);
+  return true;
+}
+
+async function tabText(d, $tab) {
   $tab.innerHTML = `
     <p class="muted small">Seleziona una o più parole e tocca <b>✏️ Sottolinea</b>. Tocca una parte sottolineata per toglierla.</p>
-    <div class="card reading" id="reading">${renderMarked(d.text, d.highlights)}</div>
-    <div class="row"><a class="btn" href="#/doc/${d.id}/modifica">Modifica testo</a></div>`;
+    <div class="card reading ${d.kind === 'word' ? 'word-doc' : ''}" id="reading"></div>`;
   const $r = document.getElementById('reading');
+  if (!(await fillReading(d, $r))) return;
   $r.onclick = e => {
     const m = e.target.closest('mark');
     if (!m || !window.getSelection().isCollapsed) return;
     d.highlights.splice(Number(m.dataset.i), 1);
     save(); tabText(d, $tab); updateTabCounts(d);
   };
-  currentReading = { el: $r, doc: d, rerender: () => { tabText(d, $tab); updateTabCounts(d); } };
+  currentReading = { el: $r, kind: 'text', doc: d, rerender: () => { tabText(d, $tab); updateTabCounts(d); } };
 }
 
-function updateTabCounts(d) {
-  const a = document.querySelector(`.tabs a[href="#/doc/${d.id}/parole"]`);
-  if (a) a.textContent = `Parole chiave (${d.highlights.length})`;
+async function tabPdf(d, $tab, focusPage, focusId) {
+  $tab.innerHTML = `
+    <div class="pdf-toolbar">
+      <div class="seg">
+        <button type="button" class="on" id="m-text">✏️ Sottolinea testo</button>
+        <button type="button" id="m-zone">▭ Evidenzia zona</button>
+      </div>
+      <span class="muted small" id="pdf-hint">Seleziona le parole sulla pagina e tocca ✏️ Sottolinea. Tocca una sottolineatura per toglierla.</span>
+    </div>
+    <div id="viewer"></div>`;
+  const viewer = await mountPdfViewer(d, document.getElementById('viewer'), {
+    editable: true, focusPage, focusId, onChange: () => updateTabCounts(d)
+  });
+  if (!viewer) return;
+  currentReading = { el: viewer.el, kind: 'pdf', doc: d, viewer, rerender: () => updateTabCounts(d) };
+  const $t = document.getElementById('m-text'), $z = document.getElementById('m-zone'), $h = document.getElementById('pdf-hint');
+  $t.onclick = () => { viewer.setZoneMode(false); $t.classList.add('on'); $z.classList.remove('on');
+    $h.textContent = 'Seleziona le parole sulla pagina e tocca ✏️ Sottolinea. Tocca una sottolineatura per toglierla.'; };
+  $z.onclick = () => { viewer.setZoneMode(true); $z.classList.add('on'); $t.classList.remove('on');
+    $h.textContent = 'Trascina un riquadro su una zona (schemi, immagini, pagine scansionate). Torna su "Sottolinea testo" per toglierne una toccandola.'; };
 }
 
 // Calcola la posizione (in caratteri) di un punto della selezione dentro il testo.
@@ -313,13 +354,20 @@ function hideHighlightBtn() { $hl.classList.add('hidden'); currentReading = null
 document.addEventListener('selectionchange', () => {
   if (!currentReading || !document.body.contains(currentReading.el)) { $hl.classList.add('hidden'); return; }
   const sel = window.getSelection();
-  const ok = sel.rangeCount && !sel.isCollapsed && currentReading.el.contains(sel.getRangeAt(0).commonAncestorContainer);
+  const ok = sel.rangeCount && !sel.isCollapsed && currentReading.el.contains(sel.getRangeAt(0).commonAncestorContainer) &&
+    !(currentReading.viewer && currentReading.viewer.zoneMode);
   $hl.classList.toggle('hidden', !ok);
 });
 // mousedown preventDefault: evita che il clic sul pulsante cancelli la selezione
 $hl.addEventListener('mousedown', e => e.preventDefault());
 $hl.addEventListener('click', () => {
   if (!currentReading) return;
+  if (currentReading.kind === 'pdf') {
+    highlightPdfSelection(currentReading.viewer);
+    $hl.classList.add('hidden');
+    currentReading.rerender();
+    return;
+  }
   const sel = window.getSelection();
   if (!sel.rangeCount || sel.isCollapsed) return;
   const r = sel.getRangeAt(0);
@@ -356,11 +404,12 @@ function contextOf(text, h) {
 }
 
 function tabKeywords(d, $tab) {
-  const hs = d.highlights.slice().sort((a, b) => a.s - b.s);
-  if (!hs.length) {
-    $tab.innerHTML = `<div class="empty">Nessuna parola chiave. Vai su <a href="#/doc/${d.id}/testo">Testo</a> e sottolinea.</div>`;
+  if (!d.highlights.length) {
+    $tab.innerHTML = `<div class="empty">Nessuna sottolineatura. Vai su <a href="#/doc/${d.id}/testo">${d.kind === 'pdf' ? 'PDF' : 'Testo'}</a> e sottolinea.</div>`;
     return;
   }
+  if (d.kind === 'pdf') return pdfKeywords(d, $tab);
+  const hs = d.highlights.slice().sort((a, b) => a.s - b.s);
   $tab.innerHTML = `
     <p class="muted small">Rileggi le parole chiave e prova a ricordare i concetti. Tocca una parola per vedere la frase in cui si trova.</p>
     <div class="row" style="margin-bottom:12px"><button id="all">Mostra tutte le frasi</button></div>
@@ -381,6 +430,29 @@ function tabKeywords(d, $tab) {
   };
 }
 
+function pdfKeywords(d, $tab) {
+  const top = h => Math.min(...h.rects.map(r => r.y));
+  const hs = d.highlights.slice().sort((a, b) => a.page - b.page || top(a) - top(b));
+  let lastPage = 0;
+  $tab.innerHTML = `
+    <p class="muted small">Rileggi le parole chiave e prova a ricordare i concetti. Tocca "vai" per tornare al punto esatto del PDF.</p>
+    ${hs.map(h => {
+      const head = h.page !== lastPage ? `<h2>Pagina ${h.page}</h2>` : '';
+      lastPage = h.page;
+      return `${head}<div class="card kw-row" style="padding:12px">
+        <div class="grow">
+          ${h.text ? `<span class="keyword">${esc(h.text)}</span>` : ''}
+          ${h.zone ? `<img class="thumb" data-thumb="${h.id}" alt="Zona evidenziata a pagina ${h.page}">` : ''}
+        </div>
+        <a class="small" href="#/doc/${d.id}/testo/${h.page}/${h.id}">vai →</a>
+      </div>`;
+    }).join('')}`;
+  $tab.querySelectorAll('[data-thumb]').forEach(async img => {
+    const src = await IDB.get(`thumb:${d.id}:${img.dataset.thumb}`);
+    if (src) img.src = src; else img.remove();
+  });
+}
+
 function cardStatus(c) {
   if (!c.due) return 'Completata ✓';
   return `Prossimo ripasso: ${prettyDate(c.due)} · fase ${c.step + 1}/5 (${STEP_LABELS[c.step]})`;
@@ -389,32 +461,50 @@ function cardStatus(c) {
 function tabCards(d, $tab, editingId) {
   const cards = cardsOfDoc(d.id).sort((a, b) => a.createdAt - b.createdAt);
   const editing = editingId && db.cards.find(c => c.id === editingId);
+  const keepRef = $tab.querySelector('#ref-doc');
   $tab.innerHTML = `
-    <div class="card">
-      <form id="card-form">
-        <label for="q">${editing ? 'Modifica domanda' : 'Domanda'}</label>
-        <textarea id="q" name="q" required>${editing ? esc(editing.q) : ''}</textarea>
-        <label for="a">Risposta</label>
-        <textarea id="a" name="a" required>${editing ? esc(editing.a) : ''}</textarea>
-        <div class="row" style="margin-top:12px">
-          <button class="primary">${editing ? 'Salva modifiche' : 'Aggiungi flashcard'}</button>
-          ${editing ? '<button type="button" id="cancel">Annulla</button>' : ''}
+    <div class="cards-layout">
+      <div class="ref-col">
+        <div class="ref-head muted small">Il documento, da tenere sott'occhio mentre scrivi</div>
+        <div id="ref-slot"></div>
+      </div>
+      <div class="cards-col">
+        <div class="card">
+          <form id="card-form">
+            <label for="q">${editing ? 'Modifica domanda' : 'Domanda'}</label>
+            <textarea id="q" name="q" required>${editing ? esc(editing.q) : ''}</textarea>
+            <label for="a">Risposta</label>
+            <textarea id="a" name="a" required>${editing ? esc(editing.a) : ''}</textarea>
+            <div class="row" style="margin-top:12px">
+              <button class="primary">${editing ? 'Salva modifiche' : 'Aggiungi flashcard'}</button>
+              ${editing ? '<button type="button" id="cancel">Annulla</button>' : ''}
+            </div>
+          </form>
         </div>
-      </form>
-    </div>
-    <details class="card"><summary class="muted small">Mostra il testo mentre scrivi</summary>
-      <div class="reading" style="margin-top:12px">${renderMarked(d.text, d.highlights)}</div>
-    </details>
-    ${cards.length ? cards.map(c => `
-      <div class="card">
-        <div class="fc-q">${esc(c.q)}</div>
-        <div class="fc-a">${esc(c.a)}</div>
-        <div class="fc-meta">${cardStatus(c)}</div>
-        <div class="row" style="margin-top:6px">
-          <button class="link" data-edit="${c.id}">Modifica</button>
-          <button class="link danger" data-del="${c.id}">Elimina</button>
-        </div>
-      </div>`).join('') : `<div class="empty">Nessuna flashcard ancora. Scrivi la prima qui sopra.</div>`}`;
+        ${cards.length ? cards.map(c => `
+          <div class="card">
+            <div class="fc-q">${esc(c.q)}</div>
+            <div class="fc-a">${esc(c.a)}</div>
+            <div class="fc-meta">${cardStatus(c)}</div>
+            <div class="row" style="margin-top:6px">
+              <button class="link" data-edit="${c.id}">Modifica</button>
+              <button class="link danger" data-del="${c.id}">Elimina</button>
+            </div>
+          </div>`).join('') : `<div class="empty">Nessuna flashcard ancora. Scrivi la prima qui sopra.</div>`}
+      </div>
+    </div>`;
+  // Il documento di riferimento resta aperto (e alla stessa posizione) mentre aggiungi carte.
+  const slot = document.getElementById('ref-slot');
+  if (keepRef) slot.replaceWith(keepRef);
+  else {
+    const ref = document.createElement('div');
+    ref.id = 'ref-doc';
+    ref.className = 'ref-doc';
+    slot.replaceWith(ref);
+    if (d.kind === 'pdf') mountPdfViewer(d, ref, {});
+    else { ref.classList.add('reading'); if (d.kind === 'word') ref.classList.add('word-doc'); fillReading(d, ref); }
+  }
+
   const f = document.getElementById('card-form');
   f.onsubmit = e => {
     e.preventDefault();
@@ -423,51 +513,62 @@ function tabCards(d, $tab, editingId) {
     if (editing) { editing.q = q; editing.a = a; }
     else db.cards.push({ id: uid(), docId: d.id, q, a, created: todayStr(), createdAt: Date.now(), step: 0, due: todayStr(), history: [] });
     save();
-    viewDoc(d.id, 'flashcard');
+    const tabA = document.querySelector(`.tabs a[href="#/doc/${d.id}/flashcard"]`);
+    if (tabA) tabA.textContent = `Flashcard (${cardsOfDoc(d.id).length})`;
+    tabCards(d, $tab);
     if (!editing) document.getElementById('q').focus();
   };
   const cancel = document.getElementById('cancel');
   if (cancel) cancel.onclick = () => tabCards(d, $tab);
   $tab.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
-    tabCards(d, $tab, b.dataset.edit); window.scrollTo(0, 0);
+    tabCards(d, $tab, b.dataset.edit);
+    document.getElementById('card-form').scrollIntoView({ block: 'center' });
   });
   $tab.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
     if (!confirm('Eliminare questa flashcard?')) return;
     db.cards = db.cards.filter(c => c.id !== b.dataset.del);
-    save(); viewDoc(d.id, 'flashcard');
+    save(); tabCards(d, $tab);
+    const tabA = document.querySelector(`.tabs a[href="#/doc/${d.id}/flashcard"]`);
+    if (tabA) tabA.textContent = `Flashcard (${cardsOfDoc(d.id).length})`;
   });
 }
 
 function tabEdit(d, $tab) {
+  const isText = d.kind === 'text';
   $tab.innerHTML = `
     <div class="card">
       <form id="edit">
         <label for="t">Titolo</label>
         <input id="t" type="text" name="title" value="${esc(d.title)}" required>
-        <label for="x">Testo</label>
-        <textarea id="x" class="big" name="text" required>${esc(d.text)}</textarea>
-        ${d.highlights.length ? '<p class="small muted">Se cambi il testo, le sottolineature verranno tolte (le flashcard restano).</p>' : ''}
+        ${isText ? `
+          <label for="x">Testo</label>
+          <textarea id="x" class="big" name="text" required>${esc(d.text)}</textarea>
+          ${d.highlights.length ? '<p class="small muted">Se cambi il testo, le sottolineature verranno tolte (le flashcard restano).</p>' : ''}` : ''}
         <div class="row" style="margin-top:12px">
           <button class="primary">Salva</button>
           <a class="btn" href="#/doc/${d.id}/testo">Annulla</a>
-          <button type="button" class="link danger" id="del">Elimina testo</button>
         </div>
       </form>
-    </div>`;
+    </div>
+    <div class="row"><button type="button" class="link danger" id="del">Elimina documento</button></div>`;
   const f = document.getElementById('edit');
   f.onsubmit = e => {
     e.preventDefault();
-    const text = f.text.value.replace(/\r\n/g, '\n');
-    if (text !== d.text) { d.text = text; d.highlights = []; }
+    if (isText) {
+      const text = f.text.value.replace(/\r\n/g, '\n');
+      if (text !== d.text) { d.text = text; d.highlights = []; }
+    }
     d.title = f.title.value.trim() || d.title;
     save(); go('#/doc/' + d.id + '/testo');
   };
-  document.getElementById('del').onclick = () => {
+  document.getElementById('del').onclick = async () => {
     const n = cardsOfDoc(d.id).length;
     if (!confirm(`Eliminare "${d.title}" e le sue ${n} flashcard? Non si può annullare.`)) return;
     db.cards = db.cards.filter(c => c.docId !== d.id);
     db.docs = db.docs.filter(x => x.id !== d.id);
-    save(); go('#/materia/' + d.subjectId);
+    save();
+    await deleteDocData(d);
+    go('#/materia/' + d.subjectId);
   };
 }
 
@@ -547,29 +648,43 @@ function viewBackup() {
   $app.innerHTML = `
     <h1>Backup</h1>
     <div class="card">
-      <p>I tuoi dati sono salvati <b>solo in questo browser</b>. Scarica un backup ogni tanto: se cancelli i dati del browser o cambi dispositivo, lo reimporti qui.</p>
-      <p class="muted small">${db.subjects.length} materie · ${db.docs.length} testi · ${db.cards.length} flashcard</p>
+      <p>I tuoi dati e i tuoi file sono salvati <b>solo in questo browser</b>. Scarica un backup ogni tanto: se cancelli i dati del browser o cambi dispositivo, lo reimporti qui.</p>
+      <p class="muted small">${db.subjects.length} materie · ${db.docs.length} documenti · ${db.cards.length} flashcard. Il backup contiene anche i PDF e i Word, quindi può essere pesante.</p>
       <div class="row">
         <button class="primary" id="export">Scarica backup</button>
         <label class="btn" style="margin:0">Importa backup<input type="file" id="import" accept="application/json,.json" hidden></label>
+        <span id="bk-status" class="muted small"></span>
       </div>
     </div>`;
-  document.getElementById('export').onclick = () => {
-    const blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `studio-backup-${todayStr()}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  const $st = document.getElementById('bk-status');
+  document.getElementById('export').onclick = async () => {
+    $st.textContent = 'Preparo il backup…';
+    try {
+      const data = Object.assign({}, db, { files: await exportFiles() });
+      const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `studio-backup-${todayStr()}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      $st.textContent = '✓ Backup scaricato';
+    } catch (e) { $st.textContent = '✗ ' + e.message; }
   };
   document.getElementById('import').onchange = async e => {
     const file = e.target.files[0];
+    e.target.value = '';
     if (!file) return;
     try {
       const data = JSON.parse(await file.text());
       if (!Array.isArray(data.subjects) || !Array.isArray(data.docs) || !Array.isArray(data.cards)) throw new Error('file non valido');
       if (!confirm('Importare questo backup? Sostituirà tutti i dati attuali.')) return;
+      $st.textContent = 'Importo…';
+      const files = data.files;
+      delete data.files;
+      await importFiles(files);
+      Object.keys(pdfCache).forEach(k => delete pdfCache[k]);
       db = Object.assign(emptyDb(), data);
+      db.docs.forEach(d => { d.kind = d.kind || 'text'; d.highlights = d.highlights || []; });
       save(); go('#/');
     } catch (err) { alert('Backup non valido: ' + err.message); }
   };

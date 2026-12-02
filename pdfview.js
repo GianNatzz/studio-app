@@ -1,0 +1,280 @@
+'use strict';
+/* Lettore PDF: mostra le pagine originali e permette di sottolineare direttamente sopra.
+   Ogni sottolineatura è salvata come rettangoli in proporzione alla pagina (0..1),
+   così resta al posto giusto a qualsiasi dimensione dello schermo. */
+
+const pdfCache = {};
+async function getPdf(docId) {
+  if (pdfCache[docId]) return pdfCache[docId];
+  await loadPdfJs();
+  const buf = await IDB.get('file:' + docId);
+  if (!buf) throw new Error('il file PDF non è più in questo browser. Reimporta un backup o ricaricalo.');
+  // pdf.js "consuma" i dati che riceve: gli passo una copia.
+  return (pdfCache[docId] = await pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise);
+}
+
+// Unisce i rettangoli della stessa riga (la selezione ne produce tanti piccoli).
+function mergeRects(rects) {
+  const rs = rects.filter(r => r.w > 0.001 && r.h > 0.001).sort((a, b) => a.y - b.y || a.x - b.x);
+  const out = [];
+  for (const r of rs) {
+    const line = out.find(o => Math.abs((o.y + o.h / 2) - (r.y + r.h / 2)) < Math.min(o.h, r.h) * 0.5 &&
+      r.x <= o.x + o.w + 0.01 && r.x + r.w >= o.x - 0.01);
+    if (line) {
+      const x2 = Math.max(line.x + line.w, r.x + r.w), y2 = Math.max(line.y + line.h, r.y + r.h);
+      line.x = Math.min(line.x, r.x); line.y = Math.min(line.y, r.y);
+      line.w = x2 - line.x; line.h = y2 - line.y;
+    } else out.push({ ...r });
+  }
+  return out.map(r => ({ x: +r.x.toFixed(5), y: +r.y.toFixed(5), w: +r.w.toFixed(5), h: +r.h.toFixed(5) }));
+}
+
+function normRect(r, box) {
+  return { x: (r.left - box.left) / box.width, y: (r.top - box.top) / box.height, w: r.width / box.width, h: r.height / box.height };
+}
+
+/**
+ * Monta il lettore PDF in $el.
+ * opts.editable: si può sottolineare. opts.focusPage / opts.focusId: pagina e sottolineatura da mostrare.
+ * opts.onChange: chiamata quando cambiano le sottolineature.
+ */
+async function mountPdfViewer(d, $el, opts = {}) {
+  $el.innerHTML = '<div class="empty">Apro il PDF…</div>';
+  let pdf;
+  try { pdf = await getPdf(d.id); }
+  catch (e) { $el.innerHTML = `<div class="empty">Non riesco ad aprire il PDF: ${esc(e.message)}</div>`; return null; }
+  const first = await pdf.getPage(1);
+  const v1 = first.getViewport({ scale: 1 });
+  $el.innerHTML = '';
+  $el.classList.add('pdf-viewer');
+  const pages = [];
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const div = document.createElement('div');
+    div.className = 'pdf-page';
+    div.dataset.page = n;
+    div.style.aspectRatio = v1.width + ' / ' + v1.height;
+    div.innerHTML = `<div class="page-num">${n}</div>`;
+    $el.appendChild(div);
+    pages.push(div);
+  }
+
+  const viewer = {
+    el: $el, doc: d, pages, zoneMode: false,
+    redraw(pageNum) { (pageNum ? [pages[pageNum - 1]] : pages).forEach(p => p && p.dataset.done && drawHighlights(d, p, opts.focusId)); },
+    setZoneMode(on) { viewer.zoneMode = on; $el.classList.toggle('zone-mode', on); }
+  };
+
+  const io = new IntersectionObserver(entries => entries.forEach(en => {
+    const div = en.target;
+    if (en.isIntersecting && !div.dataset.started) {
+      div.dataset.started = '1';
+      renderPage(pdf, d, div, opts, viewer).catch(err => {
+        console.error(err);
+        div.insertAdjacentHTML('beforeend', `<div class="empty">Errore pagina: ${esc(err.message)}</div>`);
+      });
+    }
+  }), { rootMargin: '1200px 0px' });
+  pages.forEach(p => io.observe(p));
+
+  if (opts.focusPage && pages[opts.focusPage - 1]) {
+    setTimeout(() => pages[opts.focusPage - 1].scrollIntoView({ block: 'start' }), 50);
+  }
+  return viewer;
+}
+
+async function renderPage(pdf, d, div, opts, viewer) {
+  const n = Number(div.dataset.page);
+  const page = await pdf.getPage(n);
+  const base = page.getViewport({ scale: 1 });
+  div.style.aspectRatio = base.width + ' / ' + base.height;
+  const cssW = div.clientWidth || 600;
+  const vp = page.getViewport({ scale: cssW / base.width });
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.floor(vp.width * dpr);
+  canvas.height = Math.floor(vp.height * dpr);
+  const hl = document.createElement('div'); hl.className = 'hl-layer';
+  const tl = document.createElement('div'); tl.className = 'textLayer';
+  tl.style.setProperty('--scale-factor', vp.scale);
+  const draw = document.createElement('div'); draw.className = 'draw-layer';
+  div.prepend(canvas);
+  div.append(hl, tl, draw);
+
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null }).promise;
+
+  const tc = await page.getTextContent();
+  const hasText = tc.items.some(i => i.str && i.str.trim());
+  if (hasText) {
+    await pdfjsLib.renderTextLayer({ textContentSource: tc, container: tl, viewport: vp, textDivs: [] }).promise;
+  } else {
+    div.dataset.scan = '1';
+    const words = await IDB.get(`ocr:${d.id}:${n}`);
+    if (words) buildOcrLayer(tl, words, div);
+    else if (opts.editable) addOcrButton(d, div, canvas, tl, opts);
+  }
+  div.dataset.done = '1';
+  drawHighlights(d, div, opts.focusId);
+  if (opts.editable) wirePage(d, div, draw, canvas, opts, viewer);
+}
+
+/* Livello di testo "invisibile" costruito dal riconoscimento: serve per selezionare le parole. */
+function buildOcrLayer(tl, words, div) {
+  tl.innerHTML = '';
+  const W = div.clientWidth, H = div.clientHeight;
+  for (const w of words) {
+    const s = document.createElement('span');
+    s.textContent = w.t;
+    s.style.left = (w.x * 100) + '%';
+    s.style.top = (w.y * 100) + '%';
+    s.style.fontSize = Math.max(4, w.h * H) + 'px';
+    tl.appendChild(s);
+    tl.appendChild(document.createTextNode(' '));
+    const natural = s.getBoundingClientRect().width;
+    if (natural > 0) s.style.transform = `scaleX(${(w.w * W) / natural})`;
+  }
+}
+
+function addOcrButton(d, div, canvas, tl, opts) {
+  const b = document.createElement('button');
+  b.className = 'ocr-btn';
+  b.type = 'button';
+  b.textContent = '🔍 Riconosci il testo di questa pagina';
+  b.title = 'Pagina scansionata: la trasformo in testo selezionabile';
+  b.onclick = async () => {
+    b.disabled = true;
+    try {
+      const words = await ocrCanvas(canvas, s => { b.textContent = s; });
+      await IDB.set(`ocr:${d.id}:${div.dataset.page}`, words);
+      buildOcrLayer(tl, words, div);
+      b.remove();
+      opts.onChange && opts.onChange();
+    } catch (e) {
+      console.error(e);
+      b.disabled = false;
+      b.textContent = '✗ Non riuscito (' + e.message + '). Riprova';
+    }
+  };
+  div.appendChild(b);
+}
+
+function drawHighlights(d, div, focusId) {
+  const n = Number(div.dataset.page);
+  const layer = div.querySelector('.hl-layer');
+  if (!layer) return;
+  layer.innerHTML = '';
+  for (const h of d.highlights.filter(h => h.page === n)) {
+    for (const r of h.rects) {
+      const el = document.createElement('div');
+      el.dataset.id = h.id;
+      if (h.zone) el.classList.add('zone');
+      if (h.id === focusId) el.classList.add('focus');
+      Object.assign(el.style, { left: r.x * 100 + '%', top: r.y * 100 + '%', width: r.w * 100 + '%', height: r.h * 100 + '%' });
+      layer.appendChild(el);
+    }
+  }
+}
+
+function hitHighlight(d, page, px, py) {
+  return d.highlights.find(h => h.page === page && h.rects.some(r => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h));
+}
+
+// Testo delle parole che cadono dentro una zona (dal PDF o dal riconoscimento).
+function textInZone(div, zone) {
+  const box = div.getBoundingClientRect();
+  const parts = [];
+  div.querySelectorAll('.textLayer span').forEach(s => {
+    const r = normRect(s.getBoundingClientRect(), box);
+    const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    if (cx >= zone.x && cx <= zone.x + zone.w && cy >= zone.y && cy <= zone.y + zone.h && s.textContent.trim()) parts.push(s.textContent.trim());
+  });
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+// Miniatura di una zona, da mostrare tra le parole chiave.
+function cropThumb(canvas, z) {
+  const sx = z.x * canvas.width, sy = z.y * canvas.height, sw = z.w * canvas.width, sh = z.h * canvas.height;
+  const scale = Math.min(1, 700 / sw);
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(sw * scale)); c.height = Math.max(1, Math.round(sh * scale));
+  c.getContext('2d').drawImage(canvas, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.8);
+}
+
+function wirePage(d, div, draw, canvas, opts, viewer) {
+  const n = Number(div.dataset.page);
+  // Tocco su una sottolineatura (senza selezionare) = la tolgo.
+  div.addEventListener('click', e => {
+    if (viewer.zoneMode || e.target.closest('.ocr-btn')) return;
+    if (!window.getSelection().isCollapsed) return;
+    const box = div.getBoundingClientRect();
+    const h = hitHighlight(d, n, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height);
+    if (!h) return;
+    d.highlights = d.highlights.filter(x => x.id !== h.id);
+    if (h.zone) IDB.del(`thumb:${d.id}:${h.id}`);
+    save(); drawHighlights(d, div); opts.onChange && opts.onChange();
+  });
+
+  // Modalità zona: trascina un riquadro.
+  let start = null, boxEl = null;
+  draw.addEventListener('pointerdown', e => {
+    const box = div.getBoundingClientRect();
+    start = { x: (e.clientX - box.left) / box.width, y: (e.clientY - box.top) / box.height };
+    boxEl = document.createElement('div'); boxEl.className = 'draw-box';
+    draw.appendChild(boxEl);
+    draw.setPointerCapture(e.pointerId);
+  });
+  draw.addEventListener('pointermove', e => {
+    if (!start) return;
+    const box = div.getBoundingClientRect();
+    const x = Math.min(Math.max((e.clientX - box.left) / box.width, 0), 1), y = Math.min(Math.max((e.clientY - box.top) / box.height, 0), 1);
+    const z = { x: Math.min(start.x, x), y: Math.min(start.y, y), w: Math.abs(x - start.x), h: Math.abs(y - start.y) };
+    Object.assign(boxEl.style, { left: z.x * 100 + '%', top: z.y * 100 + '%', width: z.w * 100 + '%', height: z.h * 100 + '%' });
+    boxEl.zone = z;
+  });
+  const end = async () => {
+    if (!start) return;
+    const z = boxEl && boxEl.zone;
+    boxEl && boxEl.remove();
+    start = null; boxEl = null;
+    if (!z || z.w < 0.01 || z.h < 0.005) return;
+    const h = { id: uid(), page: n, zone: true, rects: mergeRects([z]), text: textInZone(div, z) };
+    try { await IDB.set(`thumb:${d.id}:${h.id}`, cropThumb(canvas, z)); } catch (e) { console.error(e); }
+    d.highlights.push(h);
+    save(); drawHighlights(d, div); opts.onChange && opts.onChange();
+  };
+  draw.addEventListener('pointerup', end);
+  draw.addEventListener('pointercancel', end);
+}
+
+// Trasforma la selezione corrente in sottolineature (una per pagina coinvolta).
+function highlightPdfSelection(viewer) {
+  const sel = window.getSelection();
+  if (!sel.rangeCount || sel.isCollapsed) return 0;
+  const range = sel.getRangeAt(0);
+  const d = viewer.doc;
+  let added = 0;
+  for (const div of viewer.pages) {
+    const tl = div.querySelector('.textLayer');
+    if (!tl || !range.intersectsNode(tl)) continue;
+    const sub = document.createRange();
+    sub.selectNodeContents(tl);
+    if (tl.contains(range.startContainer)) sub.setStart(range.startContainer, range.startOffset);
+    if (tl.contains(range.endContainer)) sub.setEnd(range.endContainer, range.endOffset);
+    // Gli a capo del PDF sono <br>: li trasformo in spazi, altrimenti le parole di righe diverse si attaccano.
+    const frag = sub.cloneContents();
+    frag.querySelectorAll('br').forEach(b => b.replaceWith(' '));
+    const text = frag.textContent.replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    const box = div.getBoundingClientRect();
+    const rects = mergeRects([...sub.getClientRects()].map(r => normRect(r, box))
+      .filter(r => r.x > -0.01 && r.y > -0.01 && r.x + r.w < 1.01 && r.y + r.h < 1.01));
+    if (!rects.length) continue;
+    d.highlights.push({ id: uid(), page: Number(div.dataset.page), rects, text });
+    drawHighlights(d, div);
+    added++;
+  }
+  if (added) save();
+  sel.removeAllRanges();
+  return added;
+}

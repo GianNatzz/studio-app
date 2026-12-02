@@ -1,7 +1,9 @@
 # Studio App
 
 Web app personale di studio (HTML/CSS/JS puro, nessuna build). Si apre con `python3 -m http.server 8000` nella cartella.
-I dati stanno nel `localStorage` del browser (chiave `studio-app-v1`); il backup si fa da "Backup" (export/import JSON).
+I dati stanno nel `localStorage` del browser (chiave `studio-app-v1`); i file (PDF, HTML dei Word, OCR, miniature) in IndexedDB (`files.js`). Il backup si fa da "Backup" (export/import JSON, include i file).
+
+L'utente vuole lavorare **sul file originale**, non su una copia del testo: i PDF si mostrano con pdf.js (`pdfview.js`) e si sottolinea sopra (rettangoli normalizzati 0..1 per pagina); le pagine scansionate si evidenziano a zone o si trasformano in testo selezionabile con Tesseract (ita). I Word si mostrano con la loro formattazione (mammoth). L'utente chiederà spesso miglioramenti all'interfaccia.
 
 ## Il metodo di studio dell'utente (l'app deve seguirlo)
 1. Incolla un testo (appunti, libro, dispensa) e lo legge.
