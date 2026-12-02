@@ -148,7 +148,6 @@ details > summary { cursor: pointer; }
 
 /* Lettore PDF */
 .pdf-toolbar {
-  position: sticky; top: 53px; z-index: 6;
   display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
   background: var(--bg); padding: 8px 0 12px;
 }
@@ -306,7 +305,7 @@ button, .btn { touch-action: manipulation; }   /* niente ritardo del doppio tocc
   .tabs::-webkit-scrollbar { display: none; }
   .tabs a { padding: 10px 10px; font-size: 15px; }
   #pdf-hint { display: none; }
-  .pdf-toolbar { top: calc(52px + env(safe-area-inset-top)); gap: 8px; }
+  .pdf-toolbar { gap: 8px; }
   .seg button { padding: 8px 10px; }
   .review-actions { position: sticky; bottom: calc(62px + env(safe-area-inset-bottom)); background: var(--bg); padding: 8px 0; margin-top: 8px; }
   /* Spazio per il riquadro di Netlify (alto 64px) sotto la barra */

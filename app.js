@@ -479,20 +479,34 @@ async function tabPdf(d, $tab, focusPage, focusId) {
     $h.textContent = 'Trascina un riquadro su una zona (schemi, immagini, pagine scansionate). Torna su "Sottolinea testo" per toglierne una toccandola.'; };
 }
 
-// Il documento occupa lo spazio rimasto sullo schermo e scorre da solo:
-// così titolo e schede (PDF, Parole chiave, Flashcard) restano sempre lì sopra.
+// Il documento scorre nel suo riquadro, alto quanto lo schermo.
+// Scorri in giù → la parte sopra (titolo, schede, strumenti) sale e il documento si vede a tutto schermo.
+// Scorri in su → la parte sopra ricompare.
 function fitToScreen(el) {
+  const topH = () => document.querySelector('.topbar').getBoundingClientRect().height;
   const fit = () => {
     if (!document.body.contains(el)) { window.removeEventListener('resize', fit); return; }
     const bar = document.querySelector('.tabbar');
     const bottom = bar && getComputedStyle(bar).display !== 'none' ? bar.getBoundingClientRect().top : window.innerHeight;
-    const top = el.getBoundingClientRect().top + window.scrollY;
-    el.style.height = Math.max(260, bottom - top - 18) + 'px';
+    el.style.height = Math.max(260, bottom - topH() - 10) + 'px';
   };
   window.scrollTo(0, 0);
   fit();
   window.addEventListener('resize', fit);
-  setTimeout(fit, 300); // dopo che la barra degli strumenti ha preso la sua altezza
+
+  let last = el.scrollTop, showing = true;
+  const docTop = () => el.getBoundingClientRect().top + window.scrollY - topH() - 4;
+  el.addEventListener('scroll', () => {
+    const delta = el.scrollTop - last;
+    last = el.scrollTop;
+    if (Math.abs(delta) < 3) return;
+    if (delta > 0 && showing) { showing = false; window.scrollTo({ top: docTop(), behavior: 'smooth' }); }
+    else if (delta < 0 && !showing) { showing = true; window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  }, { passive: true });
+  // Se scorri la pagina direttamente (fuori dal documento), tengo il conto giusto.
+  const onWin = () => { if (!document.body.contains(el)) { window.removeEventListener('scroll', onWin); return; }
+    showing = window.scrollY < docTop() - 2; };
+  window.addEventListener('scroll', onWin, { passive: true });
 }
 // Testo e Word: ricordo a che punto eri arrivato.
 function rememberTextPos(d, el) {
