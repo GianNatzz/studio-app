@@ -3,7 +3,7 @@
    - File dell'app: prima provo internet (così ricevi subito gli aggiornamenti), se manca uso la copia.
    - Librerie (pdf.js, riconoscimento testo, ecc.): uso la copia, che non cambia mai. */
 
-const CACHE = 'studio-v1';
+const CACHE = 'studio-v3';
 const APP = ['./', 'index.html', 'styles.css', 'files.js', 'pdfview.js', 'stile.js', 'ai.js', 'app.js', 'sync.js',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const LIBS = [
@@ -40,7 +40,7 @@ self.addEventListener('fetch', e => {
     e.respondWith((async () => {
       const c = await caches.open(CACHE);
       try {
-        const res = await fetch(req);
+        const res = await fetch(req.mode === 'navigate' ? req.url : req, { cache: 'no-cache' }); // controllo sempre se c'è una versione nuova
         if (res.ok) c.put(req, res.clone());
         return res;
       } catch (err) {

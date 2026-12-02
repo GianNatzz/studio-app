@@ -10,18 +10,28 @@
   <link rel="apple-touch-icon" href="icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Studio">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="topbar">
     <a href="#/" class="brand">📚 Studio</a>
     <nav>
-      <button type="button" id="undo-btn" class="undo" title="Annulla l'ultima azione (Cmd+Z)" disabled>↶ Annulla</button>
-      <a href="#/ripasso" id="nav-review">Ripassa</a>
-      <a href="#/backup">Backup</a>
-      <a href="#/impostazioni" title="Impostazioni e sincronizzazione">⚙︎ <span id="sync-badge" class="sync-badge"></span></a>
+      <button type="button" id="undo-btn" class="undo" title="Annulla l'ultima azione (Cmd+Z)" disabled>↶<span class="lbl"> Annulla</span></button>
+      <a href="#/ripasso" id="nav-review" class="hide-m">Ripassa</a>
+      <a href="#/backup" class="hide-m">Backup</a>
+      <a href="#/impostazioni" class="hide-m" title="Impostazioni">⚙︎</a>
+      <a href="#/impostazioni" id="sync-badge" class="sync-badge" title="Sincronizzazione"></a>
     </nav>
   </header>
+  <!-- Barra in basso, solo su telefono -->
+  <nav class="tabbar">
+    <a href="#/" data-tab="home"><span class="ic">🏠</span>Home</a>
+    <a href="#/ripasso" data-tab="ripasso"><span class="ic">🔁</span>Ripassa<span class="tb-count" id="tb-due"></span></a>
+    <a href="#/calendario" data-tab="calendario"><span class="ic">📅</span>Calendario</a>
+    <a href="#/impostazioni" data-tab="impostazioni"><span class="ic">⚙︎</span>Altro</a>
+  </nav>
   <main id="app"></main>
   <script src="files.js"></script>
   <script src="pdfview.js"></script>

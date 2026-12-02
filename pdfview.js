@@ -59,7 +59,22 @@ async function mountPdfViewer(d, $el, opts = {}) {
   }
 
   const viewer = {
-    el: $el, doc: d, pages, zoneMode: false,
+    el: $el, doc: d, pages, zoneMode: false, zoom: 1,
+    // Ingrandisce le pagine e le ridisegna nitide; resto sulla stessa pagina.
+    setZoom(z) {
+      if (z === viewer.zoom) return;
+      const keep = viewer.currentPage();
+      viewer.zoom = z;
+      $el.style.setProperty('--zoom', z);
+      $el.classList.toggle('zoomed', z > 1);
+      pages.forEach(p => {
+        if (!p.dataset.started) return;
+        p.querySelectorAll(':scope > :not(.page-num)').forEach(n => n.remove());
+        delete p.dataset.started; delete p.dataset.done;
+        io.unobserve(p); io.observe(p);
+      });
+      pages[keep - 1].scrollIntoView({ block: 'start' });
+    },
     redraw(pageNum) { (pageNum ? [pages[pageNum - 1]] : pages).forEach(p => p && p.dataset.done && drawHighlights(d, p, opts.focusId)); },
     setZoneMode(on) { viewer.zoneMode = on; $el.classList.toggle('zone-mode', on); },
     // La pagina più visibile in questo momento.

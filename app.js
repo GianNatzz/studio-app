@@ -117,6 +117,8 @@ function toast(msg) {
 function updateNav() {
   const due = db.cards.filter(c => c.due && c.due <= todayStr()).length;
   document.getElementById('nav-review').textContent = due ? `Ripassa (${due})` : 'Ripassa';
+  const tb = document.getElementById('tb-due');
+  if (tb) tb.textContent = due ? (due > 99 ? '99+' : due) : '';
 }
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -182,6 +184,8 @@ function route() {
   closeModal();
   const [view, id, tab, extra, extra2] = location.hash.replace(/^#\/?/, '').split('/');
   updateNav();
+  const tabName = ['ripasso', 'calendario', 'impostazioni', 'backup'].includes(view) ? (view === 'backup' ? 'impostazioni' : view) : 'home';
+  document.querySelectorAll('.tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === tabName));
   $app.classList.toggle('wide', view === 'doc');
   if (view === 'materia' && subject(id)) return viewSubject(id);
   if (view === 'doc' && doc(id)) return viewDoc(id, tab || 'testo', extra, extra2);
@@ -433,6 +437,11 @@ async function tabPdf(d, $tab, focusPage, focusId) {
         <button type="button" class="on" id="m-text">✏️ Sottolinea testo</button>
         <button type="button" id="m-zone">▭ Evidenzia zona</button>
       </div>
+      <div class="seg zoom" title="Ingrandisci o rimpicciolisci il PDF">
+        <button type="button" id="z-out" aria-label="Rimpicciolisci">−</button>
+        <button type="button" id="z-val" aria-label="Adatta alla larghezza">100%</button>
+        <button type="button" id="z-in" aria-label="Ingrandisci">+</button>
+      </div>
       <span class="muted small" id="pdf-hint">Seleziona parole o righe: vengono sottolineate subito. Tocca una sottolineatura per toglierla, oppure usa ↶ Annulla.</span>
     </div>
     <div id="viewer"></div>`;
@@ -442,6 +451,15 @@ async function tabPdf(d, $tab, focusPage, focusId) {
   if (!viewer) return;
   currentReading = { el: viewer.el, kind: 'pdf', doc: d, viewer, rerender: () => updateTabCounts(d) };
   const $t = document.getElementById('m-text'), $z = document.getElementById('m-zone'), $h = document.getElementById('pdf-hint');
+  // Zoom del PDF (utile soprattutto sul telefono); lo ricordo su questo dispositivo.
+  const $zv = document.getElementById('z-val');
+  const setZ = z => { z = Math.max(1, Math.min(3, Math.round(z * 4) / 4)); viewer.setZoom(z); $zv.textContent = Math.round(z * 100) + '%';
+    try { localStorage.setItem('studio-pdf-zoom', String(z)); } catch (e) { /* ok */ } };
+  let z0 = 1; try { z0 = Number(localStorage.getItem('studio-pdf-zoom')) || 1; } catch (e) { /* ok */ }
+  if (z0 !== 1) setZ(z0);
+  document.getElementById('z-in').onclick = () => setZ(viewer.zoom + 0.25);
+  document.getElementById('z-out').onclick = () => setZ(viewer.zoom - 0.25);
+  $zv.onclick = () => setZ(1);
   $t.onclick = () => { viewer.setZoneMode(false); $t.classList.add('on'); $z.classList.remove('on');
     $h.textContent = 'Seleziona parole o righe: vengono sottolineate subito. Tocca una sottolineatura per toglierla, oppure usa ↶ Annulla.'; };
   $z.onclick = () => { viewer.setZoneMode(true); $z.classList.add('on'); $t.classList.remove('on');
@@ -1021,6 +1039,7 @@ function viewSettings() {
   $app.innerHTML = `
     <a href="#/" class="small">← Home</a>
     <h1>⚙︎ Impostazioni</h1>
+    <p><a href="#/backup">💾 Backup (salva o ripristina tutti i dati) →</a></p>
     ${typeof syncCardHtml === 'function' ? syncCardHtml() : ''}
     <div class="card">
       <h2 style="margin-top:0">Intelligenza artificiale (Claude)</h2>
