@@ -371,7 +371,7 @@ async function fillReading(d, $el) {
 
 async function tabText(d, $tab) {
   $tab.innerHTML = `
-    <p class="muted small">Seleziona una o più parole e tocca <b>✏️ Sottolinea</b>. Tocca una parte sottolineata per toglierla.</p>
+    <p class="muted small">Seleziona parole o righe: vengono sottolineate subito. Tocca una parte sottolineata per toglierla, oppure usa ↶ Annulla.</p>
     <div class="card reading ${d.kind === 'word' ? 'word-doc' : ''}" id="reading"></div>`;
   const $r = document.getElementById('reading');
   if (!(await fillReading(d, $r))) return;
@@ -391,7 +391,7 @@ async function tabPdf(d, $tab, focusPage, focusId) {
         <button type="button" class="on" id="m-text">✏️ Sottolinea testo</button>
         <button type="button" id="m-zone">▭ Evidenzia zona</button>
       </div>
-      <span class="muted small" id="pdf-hint">Seleziona le parole sulla pagina e tocca ✏️ Sottolinea. Tocca una sottolineatura per toglierla.</span>
+      <span class="muted small" id="pdf-hint">Seleziona parole o righe: vengono sottolineate subito. Tocca una sottolineatura per toglierla, oppure usa ↶ Annulla.</span>
     </div>
     <div id="viewer"></div>`;
   const viewer = await mountPdfViewer(d, document.getElementById('viewer'), {
@@ -401,7 +401,7 @@ async function tabPdf(d, $tab, focusPage, focusId) {
   currentReading = { el: viewer.el, kind: 'pdf', doc: d, viewer, rerender: () => updateTabCounts(d) };
   const $t = document.getElementById('m-text'), $z = document.getElementById('m-zone'), $h = document.getElementById('pdf-hint');
   $t.onclick = () => { viewer.setZoneMode(false); $t.classList.add('on'); $z.classList.remove('on');
-    $h.textContent = 'Seleziona le parole sulla pagina e tocca ✏️ Sottolinea. Tocca una sottolineatura per toglierla.'; };
+    $h.textContent = 'Seleziona parole o righe: vengono sottolineate subito. Tocca una sottolineatura per toglierla, oppure usa ↶ Annulla.'; };
   $z.onclick = () => { viewer.setZoneMode(true); $z.classList.add('on'); $t.classList.remove('on');
     $h.textContent = 'Trascina un riquadro su una zona (schemi, immagini, pagine scansionate). Torna su "Sottolinea testo" per toglierne una toccandola.'; };
 }
@@ -415,22 +415,54 @@ function offsetIn(root, node, off) {
 }
 
 let currentReading = null;
-const $hl = document.getElementById('highlight-btn');
-function hideHighlightBtn() { $hl.classList.add('hidden'); currentReading = null; }
-document.addEventListener('selectionchange', () => {
-  if (!currentReading || !document.body.contains(currentReading.el)) { $hl.classList.add('hidden'); return; }
+
+function hideHighlightBtn() { currentReading = null; }
+/* Sottolineatura automatica: appena finisci di selezionare, la selezione diventa sottolineatura.
+   - mouse/trackpad: quando rilasci il tasto
+   - telefono/tablet: quando la selezione resta ferma per un attimo (così puoi spostare le maniglie) */
+function selectionInReading() {
+  if (!currentReading || !document.body.contains(currentReading.el)) return false;
+  if (currentReading.viewer && currentReading.viewer.zoneMode) return false;
   const sel = window.getSelection();
-  const ok = sel.rangeCount && !sel.isCollapsed && currentReading.el.contains(sel.getRangeAt(0).commonAncestorContainer) &&
-    !(currentReading.viewer && currentReading.viewer.zoneMode);
-  $hl.classList.toggle('hidden', !ok);
+  return sel.rangeCount && !sel.isCollapsed && sel.toString().trim() &&
+    currentReading.el.contains(sel.getRangeAt(0).commonAncestorContainer);
+}
+let lastPointer = 'mouse', mouseDown = false, touchTimer = null;
+document.addEventListener('pointerdown', e => { lastPointer = e.pointerType; if (e.pointerType === 'mouse') mouseDown = true; }, true);
+document.addEventListener('mouseup', () => {
+  mouseDown = false;
+  setTimeout(() => { if (selectionInReading()) applyHighlight(); }, 0);
 });
-// mousedown preventDefault: evita che il clic sul pulsante cancelli la selezione
-$hl.addEventListener('mousedown', e => e.preventDefault());
-$hl.addEventListener('click', () => {
+document.addEventListener('selectionchange', () => {
+  clearTimeout(touchTimer);
+  if (lastPointer === 'mouse' || mouseDown) return; // col mouse aspetto il rilascio
+  touchTimer = setTimeout(() => { if (selectionInReading()) applyHighlight(); }, 900);
+});
+// Tastiera (Maiusc+frecce): sottolinea quando rilasci Maiusc.
+document.addEventListener('keyup', e => { if (e.key === 'Shift' && selectionInReading()) applyHighlight(); });
+
+// Se la selezione taglia una parola a metà, la allargo alla parola intera.
+function snapToWords(range) {
+  const isW = ch => /[\p{L}\p{N}'’]/u.test(ch || '');
+  const sc = range.startContainer, ec = range.endContainer;
+  if (sc.nodeType === 3) {
+    let o = range.startOffset;
+    while (o > 0 && isW(sc.data[o - 1]) && isW(sc.data[o])) o--;
+    range.setStart(sc, o);
+  }
+  if (ec.nodeType === 3) {
+    let o = range.endOffset;
+    while (o < ec.data.length && isW(ec.data[o]) && isW(ec.data[o - 1])) o++;
+    range.setEnd(ec, o);
+  }
+}
+
+function applyHighlight() {
   if (!currentReading) return;
+  const s0 = window.getSelection();
+  if (s0.rangeCount) snapToWords(s0.getRangeAt(0));
   if (currentReading.kind === 'pdf') {
     highlightPdfSelection(currentReading.viewer);
-    $hl.classList.add('hidden');
     currentReading.rerender();
     return;
   }
@@ -455,9 +487,8 @@ $hl.addEventListener('click', () => {
   d.highlights = merged.sort((a, b) => a.s - b.s);
   save();
   sel.removeAllRanges();
-  $hl.classList.add('hidden');
   currentReading.rerender();
-});
+}
 
 function contextOf(text, h) {
   // la frase che contiene la parola chiave

@@ -269,7 +269,23 @@ function highlightPdfSelection(viewer) {
     const rects = mergeRects([...sub.getClientRects()].map(r => normRect(r, box))
       .filter(r => r.x > -0.01 && r.y > -0.01 && r.x + r.w < 1.01 && r.y + r.h < 1.01));
     if (!rects.length) continue;
-    d.highlights.push({ id: uid(), page: Number(div.dataset.page), rects, text });
+    const page = Number(div.dataset.page);
+    // Se tocca sottolineature già esistenti sulla stessa pagina, le unisco in una sola (niente giallo doppio).
+    let allRects = rects, allText = text;
+    const overl = (a, b) => {
+      const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      return w > 0 && h > 0 && h > Math.min(a.h, b.h) * 0.5;
+    };
+    d.highlights = d.highlights.filter(o => {
+      if (o.zone || o.page !== page || !o.rects.some(a => rects.some(b => overl(a, b)))) return true;
+      allRects = allRects.concat(o.rects);
+      if (o.text && !allText.includes(o.text)) {
+        const before = Math.min(...o.rects.map(r => r.y * 10 + r.x)) < Math.min(...rects.map(r => r.y * 10 + r.x));
+        allText = before ? o.text + ' ' + allText : allText + ' ' + o.text;
+      }
+      return false;
+    });
+    d.highlights.push({ id: uid(), page, rects: mergeRects(allRects), text: allText });
     drawHighlights(d, div);
     added++;
   }
