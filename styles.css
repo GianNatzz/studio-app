@@ -342,3 +342,16 @@ button, .btn { touch-action: manipulation; }   /* niente ritardo del doppio tocc
 .pdf-viewer.doc-scroll { max-width: none; align-items: flex-start; padding: 2px 2px 24px; }
 .pdf-viewer.doc-scroll .pdf-page { width: calc(min(100%, 900px) * var(--zoom, 1)); margin: 0 auto; }
 .reading.doc-scroll { margin-bottom: 0; }
+
+/* ---------- Touch (iPhone, iPad, tablet Android) ---------- */
+a, button, .btn, .tabbar a { -webkit-tap-highlight-color: transparent; }
+.draw-layer { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.draw-layer.armed { background: rgba(79, 70, 229, .06); }
+.pdf-viewer.pinching .pdf-page { transform: scale(var(--pinch, 1)); transform-origin: center top; transition: none; }
+@media (pointer: coarse) {
+  /* Sotto i 16px iPhone e iPad ingrandiscono la pagina quando tocchi un campo */
+  input, textarea, select { font-size: 16px !important; }
+  /* Con il dito: scorri normalmente anche in modalità zona (tieni premuto per disegnare) */
+  .draw-layer { touch-action: pan-x pan-y; }
+  button, .btn { min-height: 40px; }
+}

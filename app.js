@@ -121,6 +121,7 @@ function updateNav() {
   if (tb) tb.textContent = due ? (due > 99 ? '99+' : due) : '';
 }
 
+const isTouch = () => window.matchMedia('(pointer: coarse)').matches;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 /* ---------- Date (giorni locali, formato AAAA-MM-GG) ---------- */
@@ -469,6 +470,8 @@ async function tabPdf(d, $tab, focusPage, focusId) {
     try { localStorage.setItem('studio-pdf-zoom', String(z)); } catch (e) { /* ok */ } };
   let z0 = 1; try { z0 = Number(localStorage.getItem('studio-pdf-zoom')) || 1; } catch (e) { /* ok */ }
   if (z0 !== 1) setZ(z0);
+  viewer.onPinch = z => setZ(z);
+  attachPinch(viewer);
   document.getElementById('z-in').onclick = () => setZ(viewer.zoom + 0.25);
   document.getElementById('z-out').onclick = () => setZ(viewer.zoom - 0.25);
   $zv.onclick = () => setZ(1);
@@ -476,7 +479,8 @@ async function tabPdf(d, $tab, focusPage, focusId) {
   $t.onclick = () => { viewer.setZoneMode(false); $t.classList.add('on'); $z.classList.remove('on');
     $h.textContent = 'Seleziona parole o righe: vengono sottolineate subito. Tocca una sottolineatura per toglierla, oppure usa ↶ Annulla.'; };
   $z.onclick = () => { viewer.setZoneMode(true); $z.classList.add('on'); $t.classList.remove('on');
-    $h.textContent = 'Trascina un riquadro su una zona (schemi, immagini, pagine scansionate). Torna su "Sottolinea testo" per toglierne una toccandola.'; };
+    $h.textContent = 'Trascina un riquadro su una zona (schemi, immagini, pagine scansionate). Torna su "Sottolinea testo" per toglierne una toccandola.';
+    if (isTouch()) toast('Tieni premuto un attimo, poi trascina per disegnare la zona'); };
 }
 
 // Il documento scorre nel suo riquadro, alto quanto lo schermo.
@@ -968,6 +972,7 @@ function startCrop(t, mode) {
   cropTarget = t;
   cropMode = mode || 'img';
   refViewer.setZoneMode(true);
+  if (isTouch()) toast('Tieni premuto un attimo sul PDF, poi trascina il riquadro');
   const what = cropMode === 'text'
     ? 'sul pezzo del PDF che contiene la risposta: la trascrivo con le parole esatte'
     : `sul PDF per mettere l'immagine nella <b>${t === 'q' ? 'domanda' : 'risposta'}</b>`;

@@ -300,7 +300,9 @@ function wirePage(d, div, draw, canvas, opts, viewer) {
 // Trascinamento di un riquadro su una pagina: chiama onZone({x,y,w,h}) in proporzione alla pagina.
 function attachDrag(div, draw, onZone) {
   let start = null, boxEl = null;
+  attachTouchDrag(div, draw, onZone);
   draw.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch') return; // col dito: vedi attachTouchDrag
     const box = div.getBoundingClientRect();
     start = { x: (e.clientX - box.left) / box.width, y: (e.clientY - box.top) / box.height };
     boxEl = document.createElement('div'); boxEl.className = 'draw-box';
@@ -315,8 +317,8 @@ function attachDrag(div, draw, onZone) {
     Object.assign(boxEl.style, { left: z.x * 100 + '%', top: z.y * 100 + '%', width: z.w * 100 + '%', height: z.h * 100 + '%' });
     boxEl.zone = z;
   });
-  const end = async () => {
-    if (!start) return;
+  const end = async e => {
+    if (!start || (e && e.pointerType === 'touch')) return;
     const z = boxEl && boxEl.zone;
     boxEl && boxEl.remove();
     start = null; boxEl = null;
@@ -457,4 +459,72 @@ function restorePdfPos(viewer, sc) {
   if (!p) return;
   const r = p.getBoundingClientRect();
   sc.scrollTop += r.top - sc.getBoundingClientRect().top + (pos.frac || 0) * r.height;
+}
+
+/* Col dito: un tocco e trascini = scorri il documento; tieni premuto un attimo e poi trascini = disegni la zona. */
+function attachTouchDrag(div, draw, onZone) {
+  let timer = null, armed = false, start = null, boxEl = null, origin = null;
+  const pos = t => {
+    const box = div.getBoundingClientRect();
+    return { x: Math.min(Math.max((t.clientX - box.left) / box.width, 0), 1), y: Math.min(Math.max((t.clientY - box.top) / box.height, 0), 1) };
+  };
+  const reset = () => { clearTimeout(timer); armed = false; start = null; if (boxEl) boxEl.remove(); boxEl = null; draw.classList.remove('armed'); };
+  draw.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) { reset(); return; }
+    const t = e.touches[0];
+    origin = { x: t.clientX, y: t.clientY };
+    start = pos(t);
+    timer = setTimeout(() => {
+      armed = true;
+      draw.classList.add('armed');
+      boxEl = document.createElement('div'); boxEl.className = 'draw-box';
+      draw.appendChild(boxEl);
+      if (navigator.vibrate) navigator.vibrate(15);
+    }, 280);
+  }, { passive: true });
+  draw.addEventListener('touchmove', e => {
+    const t = e.touches[0];
+    if (!armed) {
+      // Ti stai muovendo prima del tempo: è uno scorrimento.
+      if (origin && Math.hypot(t.clientX - origin.x, t.clientY - origin.y) > 8) { clearTimeout(timer); start = null; }
+      return;
+    }
+    e.preventDefault(); // sto disegnando: non scorrere
+    const p = pos(t);
+    const z = { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(p.x - start.x), h: Math.abs(p.y - start.y) };
+    Object.assign(boxEl.style, { left: z.x * 100 + '%', top: z.y * 100 + '%', width: z.w * 100 + '%', height: z.h * 100 + '%' });
+    boxEl.zone = z;
+  }, { passive: false });
+  draw.addEventListener('touchend', () => {
+    const z = armed && boxEl && boxEl.zone;
+    reset();
+    if (z && z.w >= 0.01 && z.h >= 0.005) onZone(z);
+  });
+  draw.addEventListener('touchcancel', reset);
+}
+
+/* Zoom con due dita sul PDF (al posto dello zoom di tutta la pagina). */
+function attachPinch(viewer) {
+  const el = viewer.el;
+  let d0 = 0, z0 = 1, ratio = 1;
+  const dist = e => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+  el.addEventListener('touchstart', e => {
+    if (e.touches.length === 2) { d0 = dist(e); z0 = viewer.zoom; ratio = 1; }
+  }, { passive: true });
+  el.addEventListener('touchmove', e => {
+    if (e.touches.length !== 2 || !d0) return;
+    e.preventDefault();
+    ratio = Math.max(1 / z0, Math.min(3 / z0, dist(e) / d0));
+    el.style.setProperty('--pinch', ratio);
+    el.classList.add('pinching');
+  }, { passive: false });
+  const end = e => {
+    if (!d0 || (e.touches && e.touches.length >= 2)) return;
+    d0 = 0;
+    el.classList.remove('pinching');
+    el.style.removeProperty('--pinch');
+    if (Math.abs(ratio - 1) > 0.05 && viewer.onPinch) viewer.onPinch(z0 * ratio);
+  };
+  el.addEventListener('touchend', end);
+  el.addEventListener('touchcancel', end);
 }
