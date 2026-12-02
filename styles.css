@@ -257,3 +257,8 @@ label.inline input { width: 72px; }
 .ai-card .ai-q { font-weight: 600; }
 .ai-check { margin: 0; padding-top: 8px; }
 button.accent-btn { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+
+/* Tasto elimina sui documenti: appare passando col mouse */
+.doc-del { opacity: 0; color: var(--bad); padding: 6px 10px; font-size: 14px; transition: opacity .15s; }
+.list li:hover .doc-del, .doc-del:focus-visible { opacity: 1; }
+@media (hover: none) { .doc-del { opacity: 1; } }

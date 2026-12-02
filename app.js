@@ -211,7 +211,8 @@ function viewSubject(id) {
     ${docs.length ? `<ul class="list">${docs.map(d => {
       const n = cardsOfDoc(d.id).length;
       return `<li><a class="grow" href="#/doc/${d.id}">${KIND_ICON[d.kind] || ''} ${esc(d.title)}</a>
-        <span class="muted small">${d.highlights.length} sottolineature · ${n} flashcard</span></li>`;
+        <span class="muted small">${d.highlights.length} sottolineature · ${n} flashcard</span>
+        <button type="button" class="doc-del" data-deldoc="${d.id}" title="Elimina documento">🗑 Elimina</button></li>`;
     }).join('')}</ul>` : `<div class="empty">Nessun documento. Carica un PDF o un Word, oppure incolla il testo.</div>`}
     <div class="card">
       <h2 style="margin-top:0">Carica un file</h2>
@@ -238,6 +239,9 @@ function viewSubject(id) {
       <button class="link danger" id="del">Elimina materia</button>
     </div>`;
   document.getElementById('review').onclick = () => go('#/ripasso/materia/' + id);
+  $app.querySelectorAll('[data-deldoc]').forEach(b => b.onclick = () => {
+    if (deleteDoc(doc(b.dataset.deldoc))) viewSubject(id);
+  });
   document.getElementById('file').onchange = async e => {
     const file = e.target.files[0];
     e.target.value = '';
@@ -584,15 +588,19 @@ function tabEdit(d, $tab) {
     d.title = f.title.value.trim() || d.title;
     save(); go('#/doc/' + d.id + '/testo');
   };
-  document.getElementById('del').onclick = async () => {
-    const n = cardsOfDoc(d.id).length;
-    if (!confirm(`Eliminare "${d.title}" e le sue ${n} flashcard? Non si può annullare.`)) return;
-    db.cards = db.cards.filter(c => c.docId !== d.id);
-    db.docs = db.docs.filter(x => x.id !== d.id);
-    save();
-    go('#/materia/' + d.subjectId);
-    toast('Documento eliminato · ↶ per annullare');
-  };
+  document.getElementById('del').onclick = () => { if (deleteDoc(d)) go('#/materia/' + d.subjectId); };
+}
+
+// Elimina un documento e le sue flashcard (si può annullare con ↶).
+function deleteDoc(d) {
+  if (!d) return false;
+  const n = cardsOfDoc(d.id).length;
+  if (!confirm(`Eliminare "${d.title.trim()}"${n ? ` e le sue ${n} flashcard` : ''}?\nSe cambi idea puoi premere ↶ Annulla.`)) return false;
+  db.cards = db.cards.filter(c => c.docId !== d.id);
+  db.docs = db.docs.filter(x => x.id !== d.id);
+  save();
+  toast('Documento eliminato · ↶ per annullare');
+  return true;
 }
 
 /* ---------- Immagini delle flashcard ---------- */
