@@ -211,7 +211,6 @@ function wirePage(d, div, draw, canvas, opts, viewer) {
     const h = hitHighlight(d, n, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height);
     if (!h) return;
     d.highlights = d.highlights.filter(x => x.id !== h.id);
-    if (h.zone) IDB.del(`thumb:${d.id}:${h.id}`);
     save(); drawHighlights(d, div); opts.onChange && opts.onChange();
   });
 

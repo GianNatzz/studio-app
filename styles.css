@@ -42,7 +42,14 @@ a { color: var(--accent); text-decoration: none; }
   border-bottom: 1px solid var(--line);
 }
 .brand { font-weight: 700; color: var(--text); font-size: 18px; }
-.topbar nav { display: flex; gap: 16px; }
+.topbar nav { display: flex; gap: 16px; align-items: center; }
+.topbar .undo { padding: 6px 10px; font-size: 14px; }
+#toast {
+  position: fixed; left: 50%; top: 64px; transform: translate(-50%, -10px); z-index: 30;
+  background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 999px;
+  font-size: 14px; font-weight: 600; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s;
+}
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
 .topbar nav a { font-weight: 600; }
 main { max-width: 760px; margin: 0 auto; padding: 16px; }
 h1 { font-size: 24px; margin: 8px 0 16px; }

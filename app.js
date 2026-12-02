@@ -21,10 +21,71 @@ function load() {
   }
 }
 let db = load();
+
+/* ---------- Annulla (torna indietro di un passo) ----------
+   Prima di ogni salvataggio teniamo da parte lo stato precedente. */
+const UNDO_LIMIT = 100;
+const undoStack = [];
+let lastSaved = JSON.stringify(db);
 function save() {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(db)); }
-  catch (e) { alert('Impossibile salvare: ' + e.message); }
+  const now = JSON.stringify(db);
+  if (now !== lastSaved) {
+    undoStack.push(lastSaved);
+    if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+    try { localStorage.setItem(STORAGE_KEY, now); lastSaved = now; }
+    catch (e) { undoStack.pop(); alert('Impossibile salvare: ' + e.message); }
+  }
   updateNav();
+  updateUndo();
+}
+function updateUndo() {
+  const b = document.getElementById('undo-btn');
+  if (b) b.disabled = !undoStack.length;
+}
+function undo() {
+  if (!undoStack.length) { toast('Niente da annullare'); return; }
+  const prev = undoStack.pop();
+  const restored = JSON.parse(prev);
+  // Riuso gli oggetti dei documenti già aperti, così il PDF resta dov'era (niente salto in cima).
+  const byId = Object.fromEntries(db.docs.map(d => [d.id, d]));
+  restored.docs = restored.docs.map(r => {
+    const cur = byId[r.id];
+    if (!cur) return r;
+    Object.keys(cur).forEach(k => { if (!(k in r)) delete cur[k]; });
+    return Object.assign(cur, r);
+  });
+  db = Object.assign(emptyDb(), restored);
+  db.docs.forEach(d => { d.kind = d.kind || 'text'; d.highlights = d.highlights || []; });
+  localStorage.setItem(STORAGE_KEY, prev);
+  lastSaved = prev;
+  updateNav();
+  updateUndo();
+  if (currentReading && currentReading.kind === 'pdf' && doc(currentReading.doc.id)) {
+    currentReading.viewer.redraw();
+    updateTabCounts(currentReading.doc);
+  } else {
+    const y = window.scrollY;
+    route();
+    window.scrollTo(0, y);
+  }
+  toast('↶ Annullato');
+}
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return; // lì Cmd+Z annulla la scrittura
+    e.preventDefault();
+    undo();
+  }
+});
+let toastTimer;
+function toast(msg) {
+  let t = document.getElementById('toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 1600);
 }
 function updateNav() {
   const due = db.cards.filter(c => c.due && c.due <= todayStr()).length;
@@ -68,12 +129,17 @@ function cardsOfSubject(subjectId) {
   const ids = new Set(docsOf(subjectId).map(d => d.id));
   return db.cards.filter(c => ids.has(c.docId));
 }
-async function deleteDocData(d) {
-  delete pdfCache[d.id];
-  await IDB.delPrefix('file:' + d.id);
-  await IDB.delPrefix('html:' + d.id);
-  await IDB.delPrefix('ocr:' + d.id + ':');
-  await IDB.delPrefix('thumb:' + d.id + ':');
+/* I file di un documento eliminato non vengono cancellati subito (così "Annulla" può riportarlo indietro):
+   li pulisco alla prossima apertura dell'app, quando non servono più a nessuno. */
+async function cleanOrphanFiles() {
+  try {
+    const docs = new Set(db.docs.map(d => d.id));
+    const hls = new Set(db.docs.flatMap(d => d.highlights.map(h => h.id)).filter(Boolean));
+    for (const k of await IDB.keys()) {
+      const [type, docId, extra] = String(k).split(':');
+      if (!docs.has(docId) || (type === 'thumb' && !hls.has(extra))) await IDB.del(k);
+    }
+  } catch (e) { console.error(e); }
 }
 
 /* ---------- Router ---------- */
@@ -201,8 +267,8 @@ function viewSubject(id) {
     db.docs = db.docs.filter(d => d.subjectId !== id);
     db.subjects = db.subjects.filter(x => x.id !== id);
     save();
-    for (const d of docs) await deleteDocData(d);
     go('#/');
+    toast('Materia eliminata · ↶ per annullare');
   };
 }
 
@@ -567,8 +633,8 @@ function tabEdit(d, $tab) {
     db.cards = db.cards.filter(c => c.docId !== d.id);
     db.docs = db.docs.filter(x => x.id !== d.id);
     save();
-    await deleteDocData(d);
     go('#/materia/' + d.subjectId);
+    toast('Documento eliminato · ↶ per annullare');
   };
 }
 
@@ -685,9 +751,15 @@ function viewBackup() {
       Object.keys(pdfCache).forEach(k => delete pdfCache[k]);
       db = Object.assign(emptyDb(), data);
       db.docs.forEach(d => { d.kind = d.kind || 'text'; d.highlights = d.highlights || []; });
-      save(); go('#/');
+      save();
+      undoStack.length = 0; // i file sono stati sostituiti: non si può tornare a prima dell'importazione
+      updateUndo();
+      go('#/');
     } catch (err) { alert('Backup non valido: ' + err.message); }
   };
 }
 
+document.getElementById('undo-btn').onclick = undo;
 route();
+updateUndo();
+cleanOrphanFiles();
