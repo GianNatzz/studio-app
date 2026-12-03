@@ -200,3 +200,57 @@ async function aiTestKey() {
   });
   return msg.stop_reason !== 'refusal';
 }
+
+/* ---------- 3) SUM: anteprima di un capitolo prima di studiarlo ---------- */
+const SUM_SCHEMA = {
+  type: 'object',
+  properties: {
+    panoramica: { type: 'string' },
+    cosa_troverai: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { argomento: { type: 'string' }, descrizione: { type: 'string' } },
+        required: ['argomento', 'descrizione'],
+        additionalProperties: false
+      }
+    },
+    concetti_chiave: { type: 'array', items: { type: 'string' } },
+    difficolta: { type: 'integer', enum: [1, 2, 3, 4, 5] },
+    difficolta_perche: { type: 'string' },
+    prima_di_iniziare: { type: 'string' },
+    come_studiarlo: { type: 'string' },
+    minuti: { type: 'integer' }
+  },
+  required: ['panoramica', 'cosa_troverai', 'concetti_chiave', 'difficolta', 'difficolta_perche', 'prima_di_iniziare', 'come_studiarlo', 'minuti'],
+  additionalProperties: false
+};
+const SUM_MAX_PAGES = 60;
+
+// Legge le pagine del capitolo e prepara la "mappa" di quello che lo studente troverà.
+async function aiChapterSum(d, chapter, from, to, onStatus) {
+  const last = Math.min(to, from + SUM_MAX_PAGES - 1);
+  const { blocks, images } = await docContentForAI(d, from, last, onStatus);
+  const instructions =
+    `Lo studente sta per studiare il capitolo "${chapter}" (pagine ${from}–${last}) e vuole sapere PRIMA di leggerlo cosa troverà e quanto è impegnativo.\n\n` +
+    'Non scrivere un riassunto che sostituisce la lettura: scrivi una guida all\'ingresso nel capitolo, concisa ma esaustiva (deve toccare tutti gli argomenti del capitolo).\n' +
+    '- "panoramica": 2–3 frasi. Di cosa parla il capitolo, a quale domanda risponde, perché è importante nel percorso del libro.\n' +
+    '- "cosa_troverai": gli argomenti nell\'ordine in cui compaiono (da 3 a 8). Per ognuno una frase che dice cosa troverà (definizioni, classificazioni, formule, esempi, dati, schemi), non la spiegazione completa.\n' +
+    '- "concetti_chiave": da 4 a 10 termini o nozioni che dovrà saper definire, con le parole del testo.\n' +
+    '- "difficolta": da 1 (facile: descrittivo, pochi termini nuovi) a 5 (molto difficile: tanti concetti astratti, formule o calcoli, collegamenti con altri capitoli). "difficolta_perche": una frase che motiva il voto indicando le parti più impegnative.\n' +
+    '- "prima_di_iniziare": cosa conviene avere chiaro prima (concetti di capitoli precedenti o di base). Una frase; se non serve nulla dillo.\n' +
+    '- "come_studiarlo": un consiglio pratico e specifico per questo capitolo (cosa sottolineare, dove fermarsi a fare flashcard, cosa schematizzare). Una o due frasi.\n' +
+    '- "minuti": stima realistica del tempo di prima lettura con sottolineatura.\n\n' +
+    'Scrivi in italiano, frasi brevi e dirette, rivolgendoti allo studente con il tu. Non inventare nulla che non sia nelle pagine.' +
+    (last < to ? `\nNota: per lunghezza ti mando solo le prime ${SUM_MAX_PAGES} pagine del capitolo (che arriva a pagina ${to}).` : '');
+  onStatus && onStatus(`Claude legge le pagine ${from}–${last}${images ? ` (${images} scansionate)` : ''} e prepara il SUM…`);
+  const res = await aiJson({
+    effort: 'medium',
+    maxTokens: 16000,
+    system: 'Sei un tutor che prepara uno studente universitario italiano allo studio di un capitolo, prima che lo legga.',
+    content: [...blocks, { type: 'text', text: instructions }],
+    schema: SUM_SCHEMA,
+    onProgress: n => onStatus && onStatus(`Claude sta scrivendo il SUM… (${Math.round(n / 100) / 10}k caratteri)`)
+  });
+  return { ...res, from, to: last, at: Date.now() };
+}

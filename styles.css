@@ -401,3 +401,51 @@ a, button, .btn, .tabbar a { -webkit-tap-highlight-color: transparent; }
   .draw-layer { touch-action: pan-x pan-y; }
   button, .btn { min-height: 40px; }
 }
+
+/* ---------- SUM: anteprima del capitolo ---------- */
+.sum-layer { position: absolute; inset: 0; z-index: 7; pointer-events: none; }
+.sum-anchor { position: absolute; right: 2%; margin-top: -30px; pointer-events: auto; display: flex; justify-content: flex-end; }
+.sum-wrap { position: relative; }
+.sum-link {
+  font-size: 13px; padding: 4px 10px; min-height: 0 !important; border-radius: 999px;
+  background: var(--accent); color: #fff; border: none; box-shadow: 0 2px 8px rgba(0,0,0,.18); white-space: nowrap;
+}
+.sum-wrap.open .sum-link { background: var(--text); color: var(--card); }
+.sum-box { display: none; }
+.sum-wrap.open .sum-box {
+  display: block; position: absolute; right: 0; top: calc(100% + 6px); z-index: 2;
+  width: min(480px, 86vw); max-height: min(70vh, 560px); overflow: auto; overscroll-behavior: contain;
+  background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: 0 10px 30px rgba(0,0,0,.22); text-align: left; font-size: 15px; line-height: 1.5;
+  animation: fadein .18s ease; user-select: text; -webkit-user-select: text; cursor: auto;
+}
+.sum-head { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 10px 14px; background: var(--card); border-bottom: 1px solid var(--line); }
+.sum-body { padding: 12px 14px 4px; }
+.sum-body p { margin: 0 0 10px; }
+.sum-body h4 { margin: 14px 0 6px; font-size: 14px; color: var(--accent); }
+.sum-intro { font-size: 16px; }
+.sum-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+.sum-level { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--text); }
+.sum-dots { display: inline-flex; gap: 3px; }
+.sum-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+.sum-level.lv1 .on, .sum-level.lv2 .on { background: var(--ok); }
+.sum-level.lv3 .on { background: #d99a00; }
+.sum-level.lv4 .on, .sum-level.lv5 .on { background: var(--bad); }
+.sum-topics { margin: 0 0 6px; padding-left: 20px; }
+.sum-topics li { margin-bottom: 6px; }
+.sum-topics b { display: block; }
+.sum-terms { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.sum-terms span { background: var(--mark); border-radius: 6px; padding: 2px 8px; font-size: 13.5px; font-weight: 600; }
+.sum-foot { padding: 4px 10px 10px; text-align: right; }
+.sum-status { font-weight: 600; }
+/* Nella scheda Parole chiave: il pulsante accanto al titolo del capitolo, la tendina sotto */
+.kw-chapter-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.kw-chapter-head h2 { margin-top: 24px; }
+.kw-chapter-head .sum-wrap { margin-left: auto; }
+@media (max-width: 700px) {
+  .sum-wrap.open .sum-box { position: fixed; left: 8px; right: 8px; top: auto; bottom: calc(70px + env(safe-area-inset-bottom)); width: auto; max-height: 72vh; z-index: 40; }
+  .host-badge .sum-wrap.open .sum-box { bottom: calc(134px + env(safe-area-inset-bottom)); }
+}
+/* Titolo del capitolo in cima alla pagina: niente spazio sopra, il pulsante sta sulla stessa riga, a destra */
+.sum-anchor.at-top { margin-top: -2px; }

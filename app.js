@@ -27,13 +27,14 @@ let db = load();
 const UNDO_LIMIT = 100;
 const undoStack = [];
 let lastSaved = JSON.stringify(db);
-function save() {
+// opts.undo = false: salvataggio che "Annulla" non deve togliere (es. un SUM appena preparato).
+function save(opts = {}) {
   let now = JSON.stringify(db);
   if (now !== lastSaved) {
     // Ora dell'ultima modifica: serve alla sincronizzazione per capire quale copia è più recente.
     db.updatedAt = Date.now();
     now = JSON.stringify(db);
-    undoStack.push(lastSaved);
+    if (opts.undo !== false) undoStack.push(lastSaved);
     if (undoStack.length > UNDO_LIMIT) undoStack.shift();
     try { localStorage.setItem(STORAGE_KEY, now); lastSaved = now; }
     catch (e) { undoStack.pop(); alert('Impossibile salvare: ' + e.message); }
@@ -76,8 +77,11 @@ function undo() {
   restored.docs = restored.docs.map(r => {
     const cur = byId[r.id];
     if (!cur) return r;
+    const sums = cur.chapterSums; // i SUM già preparati non si annullano (costano una chiamata all'AI)
     Object.keys(cur).forEach(k => { if (!(k in r)) delete cur[k]; });
-    return Object.assign(cur, r);
+    Object.assign(cur, r);
+    if (sums) cur.chapterSums = Object.assign({}, r.chapterSums, sums);
+    return cur;
   });
   db = Object.assign(emptyDb(), restored);
   db.docs.forEach(d => { d.kind = d.kind || 'text'; d.highlights = d.highlights || []; });
@@ -472,7 +476,7 @@ async function tabPdf(d, $tab, focusPage, focusId) {
   };
   kwSide();
   const viewer = await mountPdfViewer(d, $v, {
-    editable: true, focusPage, focusId, remember: true, onChange: () => { updateTabCounts(d); if (kwSide()) viewer.redraw(); }
+    editable: true, sum: true, focusPage, focusId, remember: true, onChange: () => { updateTabCounts(d); if (kwSide()) viewer.redraw(); }
   });
   if (!viewer) return;
   const $kt = document.getElementById('kw-t');
@@ -735,6 +739,7 @@ async function pdfKeywords(d, $tab) {
       <a class="small kw-go" href="#/doc/${d.id}/testo/${n}/${g.hs[0].id}">pag. ${n} →</a>
     </div>`).join('');
   const keys = [...parts.keys()].sort((a, b) => a - b);
+  const starts = chapterStarts(chapters);
   $tab.innerHTML = `
     <p class="muted small">Rileggi le parole chiave di ogni paragrafo e prova a ricordare i concetti. Tocca "pag. →" per tornare al punto esatto del PDF.</p>
     <p class="muted small">${d.highlights.length} parole chiave in ${nParas} paragraf${nParas === 1 ? 'o' : 'i'}${chapters.length ? `, ${keys.length} capitol${keys.length === 1 ? 'o' : 'i'}` : ''}.</p>
@@ -745,12 +750,14 @@ async function pdfKeywords(d, $tab) {
         return [...new Set(list.map(x => x.n))].map(n => `<h2>Pagina ${n}</h2>${cards(list.filter(x => x.n === n))}`).join('');
       }
       const k = list.reduce((t, x) => t + x.g.hs.length, 0);
+      const si = ci < 0 ? -1 : starts.findIndex(c => sumKey(c) === sumKey(chapters[ci]));
       return `<section class="kw-chapter">
-        <h2>${esc(title(ci))}</h2>
+        <div class="kw-chapter-head"><h2>${esc(title(ci))}</h2>${si >= 0 ? sumLinkHtml(si, d, starts[si]) : ''}</div>
         <p class="muted small kw-chapter-meta">${[pagesOf(ci), `${k} parol${k === 1 ? 'a' : 'e'} chiave`].filter(Boolean).join(' · ')}</p>
         ${cards(list)}
       </section>`;
     }).join('')}`;
+  wireSumLinks(d, $tab, starts, d.pages || (await getPdf(d.id)).numPages);
   $tab.querySelectorAll('[data-thumb]').forEach(async img => {
     const src = await IDB.get(`thumb:${d.id}:${img.dataset.thumb}`);
     if (src) img.src = src; else img.remove();

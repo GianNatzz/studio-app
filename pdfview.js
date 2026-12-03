@@ -141,6 +141,11 @@ async function mountPdfViewer(d, $el, opts = {}) {
     }
   }), { root: scroller(), rootMargin: '1200px 0px' });
   pages.forEach(p => io.observe(p));
+  // SUM dei capitoli: cerco i titoli "Cap. N" in tutto il PDF (una volta sola), poi metto i pulsanti.
+  if (opts.sum) {
+    $el.classList.add('sum-on');
+    pdfChapters(d).then(() => pages.forEach(p => p.dataset.done && drawChapterSums(d, p))).catch(console.error);
+  }
 
   if (opts.focusPage && pages[opts.focusPage - 1]) {
     setTimeout(() => pages[opts.focusPage - 1].scrollIntoView({ block: 'start' }), 50);
@@ -249,6 +254,7 @@ function drawHighlights(d, div, focusId) {
     }
   }
   drawKeyNotes(d, div);
+  if (div.closest('.sum-on')) drawChapterSums(d, div);
 }
 
 /* ---------- Parole chiave accanto a ogni paragrafo ---------- */
@@ -429,7 +435,7 @@ function wirePage(d, div, draw, canvas, opts, viewer) {
   const n = Number(div.dataset.page);
   // Tocco su una sottolineatura (senza selezionare) = la tolgo.
   div.addEventListener('click', e => {
-    if (viewer.zoneMode || e.target.closest('.ocr-btn, .kw-layer')) return;
+    if (viewer.zoneMode || e.target.closest('.ocr-btn, .kw-layer, .sum-layer')) return;
     if (!window.getSelection().isCollapsed) return;
     const box = div.getBoundingClientRect();
     const h = hitHighlight(d, n, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height);
@@ -677,4 +683,125 @@ function attachPinch(viewer) {
   };
   el.addEventListener('touchend', end);
   el.addEventListener('touchcancel', end);
+}
+
+/* ---------- SUM: anteprima di ogni capitolo ("Leggi il SUM" accanto all'inizio del capitolo) ---------- */
+// Inizi veri dei capitoli: tolgo le pagine dell'indice (dove compaiono tanti "Cap. N") e i doppioni dello stesso numero.
+function chapterStarts(chs) {
+  const perPage = new Map();
+  chs.forEach(c => perPage.set(c.page, (perPage.get(c.page) || 0) + 1));
+  let list = chs.filter(c => perPage.get(c.page) < 3);
+  if (!list.length) list = chs;
+  const num = c => (c.title.match(/\d+/) || [''])[0];
+  const seen = new Set();
+  return list.filter(c => { const k = num(c); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+const sumKey = c => c.page + ':' + c.title;
+const SUM_LEVELS = ['', 'Facile', 'Abbastanza facile', 'Medio', 'Impegnativo', 'Difficile'];
+
+// Pagine del capitolo i: dalla sua pagina fino a prima dell'inizio del successivo.
+function chapterRange(starts, i, numPages) {
+  const c = starts[i], next = starts[i + 1];
+  const to = next ? next.page - (next.y < 0.12 ? 1 : 0) : numPages;
+  return { from: c.page, to: Math.max(c.page, to) };
+}
+
+function sumBodyHtml(s) {
+  const dots = [1, 2, 3, 4, 5].map(i => `<i class="${i <= s.difficolta ? 'on' : ''}"></i>`).join('');
+  return `
+    <div class="sum-meta">
+      <span class="sum-level lv${s.difficolta}" title="Difficoltà ${s.difficolta} su 5"><span class="sum-dots">${dots}</span>${SUM_LEVELS[s.difficolta] || ''}</span>
+      <span>circa ${s.minuti} min</span><span>${s.from === s.to ? `pag. ${s.from}` : `pag. ${s.from}–${s.to}`}</span>
+    </div>
+    <p class="sum-intro">${esc(s.panoramica)}</p>
+    <h4>Cosa troverai</h4>
+    <ol class="sum-topics">${s.cosa_troverai.map(t => `<li><b>${esc(t.argomento)}</b> ${esc(t.descrizione)}</li>`).join('')}</ol>
+    <h4>Concetti da saper definire</h4>
+    <div class="sum-terms">${s.concetti_chiave.map(k => `<span>${esc(k)}</span>`).join('')}</div>
+    <h4>Perché è ${esc((SUM_LEVELS[s.difficolta] || '').toLowerCase())}</h4>
+    <p>${esc(s.difficolta_perche)}</p>
+    <h4>Prima di iniziare</h4>
+    <p>${esc(s.prima_di_iniziare)}</p>
+    <h4>Come studiarlo</h4>
+    <p>${esc(s.come_studiarlo)}</p>`;
+}
+
+// Riempie la tendina del SUM: lo mostra se c'è già, altrimenti lo prepara con l'AI.
+async function fillSum(d, starts, i, numPages, box, force) {
+  const c = starts[i], key = sumKey(c);
+  d.chapterSums = d.chapterSums || {};
+  const head = `<div class="sum-head"><b>${esc(c.title)}</b><button type="button" class="link sum-x" aria-label="Chiudi">✕</button></div>`;
+  const saved = d.chapterSums[key];
+  if (saved && !force) {
+    box.innerHTML = head + `<div class="sum-body">${sumBodyHtml(saved)}</div>
+      <div class="sum-foot"><button type="button" class="link sum-redo">↻ Rifai il SUM</button></div>`;
+    return;
+  }
+  if (!aiReady()) {
+    box.innerHTML = head + `<div class="sum-body"><p>Il SUM lo prepara Claude leggendo il capitolo: serve la chiave API.</p>
+      <p><a href="#/impostazioni">Aggiungila in ⚙︎ Impostazioni</a></p></div>`;
+    return;
+  }
+  const { from, to } = chapterRange(starts, i, numPages);
+  box.innerHTML = head + `<div class="sum-body"><p class="sum-status">Preparo il SUM delle pagine ${from}–${to}…</p>
+    <p class="muted small">Ci vuole circa un minuto. Lo preparo una volta sola: poi resta salvato e lo trovi anche sul telefono.</p></div>`;
+  const status = box.querySelector('.sum-status');
+  try {
+    const s = await aiChapterSum(d, c.title, from, to, t => { status.textContent = t; });
+    d.chapterSums[key] = s;
+    save({ undo: false });
+    if (box.isConnected) fillSum(d, starts, i, numPages, box);
+  } catch (e) {
+    console.error(e);
+    if (!box.isConnected) return;
+    box.innerHTML = head + `<div class="sum-body"><p class="form-err">Non sono riuscito a preparare il SUM: ${esc(aiErrorMessage(e))}</p>
+      <button type="button" class="sum-retry">Riprova</button></div>`;
+  }
+}
+
+// Collega i pulsanti "Leggi il SUM" dentro root (pagina del PDF o scheda Parole chiave).
+function wireSumLinks(d, root, starts, numPages) {
+  root.addEventListener('click', e => {
+    const link = e.target.closest('.sum-link'), x = e.target.closest('.sum-x');
+    const redo = e.target.closest('.sum-redo, .sum-retry');
+    if (!link && !x && !redo && !e.target.closest('.sum-box')) return;
+    e.stopPropagation();
+    if (link) {
+      const wrap = link.closest('.sum-wrap'), box = wrap.querySelector('.sum-box');
+      const open = !wrap.classList.contains('open');
+      document.querySelectorAll('.sum-wrap.open').forEach(w => { if (w !== wrap) w.classList.remove('open'); });
+      wrap.classList.toggle('open', open);
+      link.setAttribute('aria-expanded', open);
+      if (open && !box.dataset.filled) { box.dataset.filled = '1'; fillSum(d, starts, Number(wrap.dataset.i), numPages, box); }
+    } else if (x) {
+      const wrap = x.closest('.sum-wrap');
+      wrap.classList.remove('open');
+      wrap.querySelector('.sum-link').setAttribute('aria-expanded', 'false');
+    } else if (redo) {
+      const wrap = redo.closest('.sum-wrap');
+      fillSum(d, starts, Number(wrap.dataset.i), numPages, wrap.querySelector('.sum-box'), redo.classList.contains('sum-redo'));
+    }
+  });
+}
+
+const sumLinkHtml = (i, d, c) => `<div class="sum-wrap" data-i="${i}">
+    <button type="button" class="sum-link" aria-expanded="false">${d.chapterSums && d.chapterSums[sumKey(c)] ? '📖' : '✨'} Leggi il SUM</button>
+    <div class="sum-box" role="region" aria-label="SUM di ${esc(c.title)}"></div></div>`;
+
+// Sul PDF: il pulsante sta sopra la riga del titolo del capitolo, allineato a destra.
+function drawChapterSums(d, div) {
+  if (div.querySelector('.sum-layer') || !chapterCache.has(d.id)) return;
+  const n = Number(div.dataset.page);
+  const starts = chapterStarts(chapterCache.get(d.id));
+  const here = starts.map((c, i) => ({ c, i })).filter(x => x.c.page === n);
+  if (!here.length) return;
+  const numPages = div.closest('.pdf-viewer').querySelectorAll('.pdf-page').length;
+  const layer = document.createElement('div');
+  layer.className = 'sum-layer';
+  layer.innerHTML = here.map(({ c, i }) =>
+    `<div class="sum-anchor${c.y < 0.06 ? ' at-top' : ''}" style="top:${(Math.max(0, c.y) * 100).toFixed(2)}%">${sumLinkHtml(i, d, c)}</div>`).join('');
+  div.appendChild(layer);
+  wireSumLinks(d, layer, starts, numPages);
+  layer.addEventListener('pointerdown', e => e.stopPropagation());
+  layer.addEventListener('mousedown', e => e.stopPropagation());
 }
