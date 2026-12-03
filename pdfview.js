@@ -384,19 +384,23 @@ function drawKeyNotes(d, div) {
     const note = document.createElement('div');
     note.className = 'kw-note';
     note.style.top = (g.top * 100) + '%';
+    note.dataset.top = g.top;
     note.innerHTML = `<button type="button" class="kw-pin" title="Parole chiave di questo paragrafo">🔑<b>${g.hs.length}</b></button>
       <div class="kw-list">${g.hs.map(h => `<span class="kw-chip${h.zone ? ' zone' : ''}" data-id="${h.id}">${
         h.zone ? '▭ ' + esc(cut(h.text || 'zona', 40)) : esc(cut(h.text, 80))}</span>`).join('')}</div>`;
     layer.appendChild(note);
   });
   div.appendChild(layer);
-  // Accanto alla pagina: se due riquadri si toccano, sposto in giù il secondo.
+  // Accanto alla pagina: i riquadri non si sovrappongono mai (si rifà quando la colonna cambia misura, es. pagina che diventa visibile).
   if (viewerEl.classList.contains('kw-side')) {
-    let bottom = -Infinity;
-    layer.querySelectorAll('.kw-note').forEach(el => {
-      if (el.offsetTop < bottom + 6) el.style.top = (bottom + 6) + 'px';
-      bottom = el.offsetTop + el.offsetHeight;
-    });
+    layoutKeyNotes(layer);
+    if (window.ResizeObserver) {
+      let w = layer.clientWidth, h = layer.clientHeight;
+      new ResizeObserver(() => {
+        if (layer.clientWidth === w && layer.clientHeight === h) return;
+        w = layer.clientWidth; h = layer.clientHeight; layoutKeyNotes(layer);
+      }).observe(layer);
+    }
   }
   layer.addEventListener('click', e => {
     e.stopPropagation();
@@ -414,6 +418,26 @@ function drawKeyNotes(d, div) {
     }
   });
   layer.addEventListener('pointerdown', e => e.stopPropagation());
+}
+
+// Colonna delle parole chiave: in ordine dall'alto, ognuna sotto la precedente; se non stanno nella pagina,
+// le risalgo dal fondo; se non stanno comunque, la colonna scorre (non sbordano mai nella pagina dopo).
+function layoutKeyNotes(layer) {
+  const notes = [...layer.querySelectorAll('.kw-note')];
+  if (!notes.length || !layer.clientHeight) return;
+  const H = layer.clientHeight, gap = 6;
+  const items = notes.map(el => ({ el, want: parseFloat(el.dataset.top) * H, h: el.offsetHeight })).sort((a, b) => a.want - b.want);
+  let bottom = -gap;
+  items.forEach(it => { it.top = Math.max(it.want, bottom + gap); bottom = it.top + it.h; });
+  let limit = H;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.top + it.h > limit) it.top = Math.max(0, limit - it.h);
+    limit = it.top - gap;
+  }
+  // Ultimo controllo dall'alto: se anche così non c'è posto, restano impilate e la colonna scorre.
+  bottom = -gap;
+  items.forEach(it => { it.top = Math.max(it.top, bottom + gap); bottom = it.top + it.h; it.el.style.top = it.top + 'px'; });
 }
 
 function hitHighlight(d, page, px, py) {

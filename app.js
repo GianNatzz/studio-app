@@ -1531,7 +1531,7 @@ function mountChat(d) {
   const wrap = document.createElement('div');
   wrap.className = 'chat';
   wrap.innerHTML = `
-    <button type="button" class="chat-fab" aria-label="Chiedi a Claude" title="Chiedi a Claude su questo documento">💬</button>
+    <button type="button" class="chat-fab" aria-label="Chiedi a Claude" title="Chiedi a Claude su questo documento">💬 <span>Chiedi a Claude</span></button>
     <section class="chat-panel hidden" aria-label="Chat con Claude">
       <div class="chat-head">
         <div><b>Chiedi a Claude</b><div class="muted small chat-sub">Conosce tutto "${esc(d.title)}"</div></div>
@@ -1564,15 +1564,13 @@ function mountChat(d) {
   function setOpen(on, text) {
     panel.classList.toggle('hidden', !on);
     fab.classList.toggle('hidden', on);
-    $app.classList.toggle('chat-open', on);
     try { localStorage.setItem(CHAT_OPEN, on ? '1' : '0'); } catch (e) { /* ok */ }
     if (on) {
       render();
       if (text != null) { input.value = text; autoGrow(); }
       if (text != null || lastPointer === 'mouse') setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 30);
     }
-    // Il PDF si allarga o si stringe: lo ridisegno nitido e lascio a posto le parole chiave.
-    if (currentReading && currentReading.rerender) setTimeout(() => currentReading && currentReading.rerender(), 60);
+    // La chat è una tendina sopra al documento: il PDF non si muove, resti dove sei.
   }
   const autoGrow = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; };
   input.addEventListener('input', autoGrow);
@@ -1581,6 +1579,7 @@ function mountChat(d) {
   });
   fab.onclick = () => setOpen(true);
   wrap.querySelector('.chat-close').onclick = () => setOpen(false);
+  panel.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); fab.focus(); } });
   wrap.querySelector('.chat-clear').onclick = () => {
     if (!(d.chat || []).length || busy) return;
     if (!confirm('Cancello la conversazione con Claude su questo documento?')) return;
