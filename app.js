@@ -1138,51 +1138,83 @@ function cropCanvas(canvas, z) {
 let aiDraft = null; // { docId, cards: [{q,a,page,keep}] }
 function aiPanelHtml(d) {
   const pages = d.kind === 'pdf' ? (d.pages || 1) : 0;
+  const m = pages ? aiPick.mode : 'pages';
   return `
     <details class="card ai-panel" id="ai-panel" ${aiDraft && aiDraft.docId === d.id ? 'open' : ''}>
       <summary><b>✨ Genera flashcard con AI</b></summary>
       ${aiReady() ? `
-        <p class="muted small">Claude legge ${pages ? 'le pagine scelte' : 'il documento'} e scrive le flashcard coprendo <b>tutte</b> le informazioni, imitando lo stile delle carte che hai scritto tu. Prima di aggiungerle le controlli una per una.</p>
+        <p class="muted small">Claude legge il pezzo che scegli e scrive le flashcard coprendo <b>tutte</b> le informazioni, imitando lo stile delle carte che hai scritto tu. Prima di aggiungerle le controlli una per una.</p>
         ${pages ? `<div class="seg ai-mode" role="group" aria-label="Cosa usare">
-          <button type="button" data-m="pages" class="${aiPick.mode === 'pages' ? 'on' : ''}">Per pagine</button>
-          <button type="button" data-m="secs" class="${aiPick.mode === 'secs' ? 'on' : ''}">Per paragrafo</button>
+          <button type="button" data-m="pages">Per pagine</button>
+          <button type="button" data-m="range">Da qui a qui</button>
+          <button type="button" data-m="paste">Incolla testo</button>
         </div>` : ''}
-        <div class="row" id="ai-pages" ${pages && aiPick.mode === 'secs' ? 'hidden' : ''}>
+        <div class="row" id="ai-pages" ${m === 'pages' ? '' : 'hidden'}>
           ${pages ? `<label class="inline">Pagine da <input type="number" id="ai-from" min="1" max="${pages}" value="1"></label>
           <label class="inline">a <input type="number" id="ai-to" min="1" max="${pages}" value="${Math.min(pages, 10)}"></label>
           <span class="muted small">di ${pages}</span>` : ''}
         </div>
-        ${pages ? `<div id="ai-secs" class="ai-secs" ${aiPick.mode === 'secs' ? '' : 'hidden'}><p class="muted small">Cerco i paragrafi numerati (1.1, 1.2…)…</p></div>` : ''}
-        <div class="row"><button type="button" class="primary" id="ai-go">✨ Genera</button></div>
+        ${pages ? `<div id="ai-range" class="ai-range" ${m === 'range' ? '' : 'hidden'}>
+          <p class="small" id="ai-range-txt"></p>
+          <div class="row"><button type="button" id="ai-mark">📍 Segna sul PDF</button><button type="button" class="link" id="ai-range-clear" hidden>Cancella i segni</button></div>
+        </div>
+        <div id="ai-paste" ${m === 'paste' ? '' : 'hidden'}>
+          <textarea id="ai-paste-txt" class="big" placeholder="Incolla qui il testo copiato dal PDF (o da dove vuoi)…"></textarea>
+        </div>` : ''}
+        <div class="row" style="margin-top:8px"><button type="button" class="primary" id="ai-go">✨ Genera</button></div>
         <p class="muted small" id="ai-status"></p>
         <div id="ai-results"></div>`
       : `<p class="small">Per usare l'AI collega Claude (il tuo piano tramite il ponte sul Mac, oppure una chiave API). <a href="#/impostazioni">Scegli in ⚙︎ Impostazioni →</a></p>`}
     </details>`;
 }
 
-// Per pagine o per paragrafo (ricordo la scelta finché l'app resta aperta).
-const aiPick = { mode: 'pages', secs: new Set() };
-let aiSecRanges = null;
-async function fillAiSections(d) {
-  const box = document.getElementById('ai-secs');
-  if (!box) return;
-  let ranges;
-  try { ranges = await pdfSectionRanges(d); } catch (e) { console.error(e); box.innerHTML = '<p class="form-err">Non riesco a leggere i paragrafi di questo PDF.</p>'; return; }
-  if (!document.body.contains(box)) return;
-  aiSecRanges = { docId: d.id, ranges };
-  if (!ranges.length) {
-    box.innerHTML = '<p class="muted small">Non ho trovato paragrafi numerati (tipo "1.2 Titolo") in questo PDF: usa "Per pagine". Se è scansionato, prima trasformalo in testo.</p>';
-    return;
+// Cosa usare per le flashcard AI (ricordo la scelta finché l'app resta aperta):
+// per pagine, "da qui a qui" (due tocchi sul PDF accanto) o testo incollato.
+const aiPick = { mode: 'pages', range: null, marking: null };
+const rangeOverlaps = (a, b) => {
+  const before = (p, q) => p.page < q.page || (p.page === q.page && p.y <= q.y);
+  return before(a.from, b.to) && before(b.from, a.to);
+};
+const rangeLabel = r => r.from.page === r.to.page ? `pag. ${r.from.page}` : `pag. ${r.from.page}–${r.to.page}`;
+const cardsInRange = (d, r) => db.cards.filter(c => c.docId === d.id && (c.range ? rangeOverlaps(c.range, r) : (c.page && c.page >= r.from.page && c.page <= r.to.page)));
+
+function refreshRangeUi(d) {
+  const txt = document.getElementById('ai-range-txt');
+  if (!txt) return;
+  const r = aiPick.range && aiPick.range.docId === d.id ? aiPick.range : null;
+  const mk = document.getElementById('ai-mark'), clr = document.getElementById('ai-range-clear');
+  if (aiPick.marking === 'from') txt.innerHTML = '📍 Tocca nel PDF ' + (matchMedia('(min-width: 900px)').matches ? 'qui accanto' : 'qui sopra') + ' il punto dove <b>inizia</b> il pezzo.';
+  else if (aiPick.marking === 'to') txt.innerHTML = `▶ Inizio a pag. ${r.from.page}. Ora scorri e tocca dove <b>finisce</b> (anche su un'altra pagina).`;
+  else if (r && r.to) {
+    const n = cardsInRange(d, r).length;
+    txt.innerHTML = `Tratto scelto: <b>${rangeLabel(r)}</b>, colorato nel PDF. Premi <b>✨ Genera</b>.${n ? ` <span class="muted">(In questo tratto ci sono già ${n} flashcard.)</span>` : ''}`;
+  } else txt.innerHTML = 'Segna sul PDF dove inizia e dove finisce il pezzo: Claude legge solo quel testo, anche se comincia a metà pagina o passa alla pagina dopo.';
+  if (mk) mk.textContent = aiPick.marking ? 'Annulla' : (r && r.to ? '📍 Segna di nuovo' : '📍 Segna sul PDF');
+  if (clr) clr.hidden = !(r && r.from) || !!aiPick.marking;
+  const ref = document.getElementById('ref-doc');
+  if (ref) { ref.classList.toggle('marking', !!aiPick.marking); drawPdfRange(ref, r); }
+  const head = document.getElementById('ref-head');
+  if (head && !cropTarget) head.innerHTML = aiPick.marking ? `<span class="crop-hint">${aiPick.marking === 'from' ? '📍 Tocca dove inizia il pezzo' : '■ Tocca dove finisce il pezzo'}</span>` : 'Il documento, da tenere sott\'occhio mentre scrivi';
+}
+
+// Tocco sul PDF accanto mentre segno inizio/fine.
+function onRefMarkClick(d, e) {
+  if (!aiPick.marking) return;
+  const page = e.target.closest('.pdf-page');
+  if (!page) return;
+  e.preventDefault(); e.stopPropagation();
+  const box = page.getBoundingClientRect();
+  const pt = { page: Number(page.dataset.page), y: Math.max(0, Math.min(1, (e.clientY - box.top) / box.height)) };
+  if (aiPick.marking === 'from') {
+    aiPick.range = { docId: d.id, from: pt, to: null };
+    aiPick.marking = 'to';
+  } else {
+    let a = aiPick.range.from, b = pt;
+    if (b.page < a.page || (b.page === a.page && b.y < a.y)) [a, b] = [b, a];
+    aiPick.range = { docId: d.id, from: a, to: b };
+    aiPick.marking = null;
   }
-  const count = key => db.cards.filter(c => c.docId === d.id && c.section === key).length;
-  box.innerHTML = `<p class="muted small">Scegli uno o più paragrafi: Claude legge solo il loro testo, dal titolo fino al paragrafo successivo.</p>
-    <div class="ai-sec-list">${ranges.map(r => {
-      const n = count(r.key);
-      return `<label class="ai-sec${n ? ' has' : ''}"><input type="checkbox" data-sec="${esc(r.key)}" ${aiPick.secs.has(r.key) ? 'checked' : ''}>
-        <span class="grow"><b>${esc(r.num)}</b> ${esc(r.title.slice(r.num.length).replace(/^[.\s]+/, ''))}</span>
-        <span class="muted small nowrap">${r.from === r.to ? 'p. ' + r.from : `p. ${r.from}–${r.to}`}${n ? ` · ${n} 🃏` : ''}</span></label>`;
-    }).join('')}</div>`;
-  box.querySelectorAll('[data-sec]').forEach(cb => cb.onchange = () => { cb.checked ? aiPick.secs.add(cb.dataset.sec) : aiPick.secs.delete(cb.dataset.sec); });
+  refreshRangeUi(d);
 }
 
 function wireAiPanel(d, $tab) {
@@ -1190,30 +1222,71 @@ function wireAiPanel(d, $tab) {
   if (!go) return;
   renderAiResults(d, $tab);
   if (d.kind === 'pdf') {
-    if (aiSecRanges && aiSecRanges.docId !== d.id) { aiSecRanges = null; aiPick.secs.clear(); }
+    if (aiPick.range && aiPick.range.docId !== d.id) { aiPick.range = null; aiPick.marking = null; }
     const panel = document.getElementById('ai-panel');
-    let filled = false;
     const showMode = () => {
       panel.querySelectorAll('.ai-mode button').forEach(b => b.classList.toggle('on', b.dataset.m === aiPick.mode));
-      document.getElementById('ai-pages').hidden = aiPick.mode === 'secs';
-      document.getElementById('ai-secs').hidden = aiPick.mode !== 'secs';
-      if (aiPick.mode === 'secs' && !filled) { filled = true; fillAiSections(d); }
+      document.getElementById('ai-pages').hidden = aiPick.mode !== 'pages';
+      document.getElementById('ai-range').hidden = aiPick.mode !== 'range';
+      document.getElementById('ai-paste').hidden = aiPick.mode !== 'paste';
+      if (aiPick.mode !== 'range') aiPick.marking = null;
+      refreshRangeUi(d);
     };
-    panel.querySelectorAll('.ai-mode button').forEach(b => b.onclick = () => { aiPick.mode = b.dataset.m; showMode(); });
+    panel.querySelectorAll('.ai-mode button').forEach(b => b.onclick = () => {
+      aiPick.mode = b.dataset.m;
+      // Appena scegli "Da qui a qui" (e non hai ancora un tratto) parto subito col primo tocco.
+      if (aiPick.mode === 'range' && !(aiPick.range && aiPick.range.to)) { aiPick.marking = 'from'; if (cropTarget) stopCrop(); }
+      showMode();
+    });
+    document.getElementById('ai-mark').onclick = () => {
+      aiPick.marking = aiPick.marking ? null : 'from';
+      if (aiPick.marking && cropTarget) stopCrop();
+      refreshRangeUi(d);
+      if (aiPick.marking) document.getElementById('ref-doc')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    };
+    document.getElementById('ai-range-clear').onclick = () => { aiPick.range = null; aiPick.marking = null; refreshRangeUi(d); };
+    const ref = document.getElementById('ref-doc');
+    if (ref && !ref.dataset.markWired) {
+      ref.dataset.markWired = '1';
+      ref.addEventListener('click', e => onRefMarkClick(d, e), true);
+      // Le pagine si disegnano man mano che scorri: rimetto il tratto colorato su quelle nuove.
+      new MutationObserver(() => { if (aiPick.range && aiPick.range.docId === d.id && !ref.querySelector('.range-layer')) drawPdfRange(ref, aiPick.range); })
+        .observe(ref, { childList: true });
+    }
     showMode();
   }
   go.onclick = async () => {
     const $st = document.getElementById('ai-status');
-    let from = 1, to = 1;
-    if (d.kind === 'pdf' && aiPick.mode === 'secs') return generateBySections(d, $tab, go);
-    if (d.kind === 'pdf') {
+    let from = 1, to = 1, part = null;
+    if (d.kind === 'pdf' && aiPick.mode === 'range') {
+      const r = aiPick.range && aiPick.range.docId === d.id ? aiPick.range : null;
+      if (!r || !r.to) { $st.textContent = 'Prima segna sul PDF dove inizia e dove finisce il pezzo (📍).'; return; }
+      if (r.to.page - r.from.page + 1 > 40) { $st.textContent = 'Massimo 40 pagine alla volta: scegli un tratto più corto.'; return; }
+      const old = cardsInRange(d, r);
+      if (old.length && !confirm(`In questo tratto ci sono già ${old.length} flashcard.\n\nOK = ne preparo altre, senza ripetere quelle che hai\nAnnulla = lascio stare`)) return;
+      from = r.from.page; to = r.to.page;
+      // Il tocco cade a metà della riga: tengo anche la riga toccata (all'inizio guardo un po' più su).
+      part = { fromY: Math.max(0, r.from.y - 0.012), toY: r.to.y + 0.004, label: 'il tratto ' + rangeLabel(r) + ' segnato dallo studente', range: { from: r.from, to: r.to }, existing: old };
+    } else if (d.kind === 'pdf' && aiPick.mode === 'paste') {
+      const text = document.getElementById('ai-paste-txt').value.replace(/-\n(?=\p{Ll})/gu, '').trim();
+      if (text.length < 20) { $st.textContent = 'Incolla prima il testo (almeno una frase).'; return; }
+      // Pagina da cui viene il testo incollato: la cerco nel PDF (prima frase, senza accenti e a capo).
+      let page = 0;
+      if (refViewer) {
+        try {
+          const texts = await pageTexts(refViewer), probe = fold(text.replace(/\s+/g, ' ')).slice(0, 40);
+          page = texts.findIndex(t => t.replace(/\s+/g, ' ').includes(probe)) + 1;
+        } catch (e) { /* ok: senza pagina */ }
+      }
+      part = { text, label: 'testo incollato dallo studente', page, existing: cardsOfDoc(d.id) };
+    } else if (d.kind === 'pdf') {
       from = Math.max(1, Number(document.getElementById('ai-from').value) || 1);
       to = Math.min(d.pages || from, Math.max(from, Number(document.getElementById('ai-to').value) || from));
       if (to - from + 1 > 40) { $st.textContent = 'Massimo 40 pagine alla volta: dividi in più parti.'; return; }
     }
     go.disabled = true;
     try {
-      const cards = await aiGenerateCards(d, from, to, s => { const el = document.getElementById('ai-status'); if (el) el.textContent = s; });
+      const cards = await aiGenerateCards(d, from, to, s => { const el = document.getElementById('ai-status'); if (el) el.textContent = s; }, part);
       aiDraft = { docId: d.id, cards: cards.map(c => ({ ...c, keep: true })) };
       const el = document.getElementById('ai-status');
       if (el) el.textContent = `✓ ${cards.length} flashcard proposte. Togli la spunta a quelle che non vuoi, correggi se serve, poi aggiungile.`;
@@ -1225,35 +1298,6 @@ function wireAiPanel(d, $tab) {
     }
     go.disabled = false;
   };
-}
-
-// Flashcard di uno o più paragrafi: uno alla volta, ognuno solo col suo testo. Se un paragrafo ha già carte, chiedo prima.
-async function generateBySections(d, $tab, go) {
-  const $st = () => document.getElementById('ai-status');
-  const ranges = (aiSecRanges && aiSecRanges.docId === d.id ? aiSecRanges.ranges : []).filter(r => aiPick.secs.has(r.key));
-  if (!ranges.length) { $st().textContent = 'Spunta almeno un paragrafo.'; return; }
-  const todo = ranges.filter(r => {
-    const n = db.cards.filter(c => c.docId === d.id && c.section === r.key).length;
-    return !n || confirm(`Il paragrafo ${r.num} ha già ${n} flashcard.\n\nOK = ne preparo altre (senza ripetere quelle che hai)\nAnnulla = salto questo paragrafo`);
-  });
-  if (!todo.length) { $st().textContent = 'Nessun paragrafo da fare.'; return; }
-  go.disabled = true;
-  const all = [];
-  try {
-    for (let i = 0; i < todo.length; i++) {
-      const r = todo[i], pre = todo.length > 1 ? `(${i + 1}/${todo.length}) ` : '';
-      const cards = await aiGenerateCards(d, r.from, r.to, s => { const el = $st(); if (el) el.textContent = pre + s; }, r);
-      all.push(...cards);
-    }
-    aiDraft = { docId: d.id, cards: all.map(c => ({ ...c, keep: true })) };
-    if ($st()) $st().textContent = `✓ ${all.length} flashcard proposte per ${todo.length === 1 ? 'il paragrafo ' + todo[0].num : todo.length + ' paragrafi'}. Togli la spunta a quelle che non vuoi, correggi se serve, poi aggiungile.`;
-    renderAiResults(d, $tab);
-  } catch (e) {
-    console.error(e);
-    if (all.length) { aiDraft = { docId: d.id, cards: all.map(c => ({ ...c, keep: true })) }; renderAiResults(d, $tab); }
-    if ($st()) $st().textContent = '✗ ' + aiErrorMessage(e) + (all.length ? ` (intanto ecco le ${all.length} già pronte)` : '');
-  }
-  go.disabled = false;
 }
 
 function renderAiResults(d, $tab) {
@@ -1288,7 +1332,7 @@ function renderAiResults(d, $tab) {
     const now = Date.now();
     chosen.forEach((c, i) => db.cards.push({
       id: uid(), docId: d.id, q: c.q.trim(), a: c.a.trim(), qImgs: [], aImgs: [], page: c.page || null, ai: true,
-      ...(c.section ? { section: c.section } : {}),
+      ...(c.range ? { range: c.range } : {}),
       created: todayStr(), createdAt: now + i, step: 0, due: todayStr(), history: []
     }));
     aiDraft = null;

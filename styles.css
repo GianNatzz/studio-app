@@ -565,14 +565,17 @@ body.focus-mode .pomo-menu { right: auto; left: 50%; transform: translateX(-50%)
   body.focus-mode .pomo-menu { left: 8px; transform: none; }
 }
 
-/* Flashcard per paragrafo: elenco dei paragrafi numerati */
-.ai-mode { margin: 6px 0 10px; }
-.ai-secs { margin-bottom: 10px; }
-.ai-sec-list { max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
-.ai-sec { display: flex; align-items: baseline; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 15px; }
-.ai-sec:last-child { border-bottom: none; }
-.ai-sec:hover { background: var(--accent-soft); }
-.ai-sec input { flex-shrink: 0; transform: translateY(2px); }
-.ai-sec.has .nowrap { color: var(--accent); }
-.nowrap { white-space: nowrap; }
+/* Flashcard "da qui a qui": tratto segnato sul PDF accanto */
+.ai-mode { display: flex; width: 100%; margin: 6px 0 10px; }
+.ai-mode button { flex: 1; padding: 8px 6px; white-space: nowrap; }
+@media (max-width: 700px) { .ai-mode button { font-size: 14px; padding: 8px 4px; } }
+.ai-range { margin-bottom: 6px; }
+#ai-paste textarea { min-height: 140px; }
+.range-layer { position: absolute; inset: 0; z-index: 8; pointer-events: none; }
+.range-fill { position: absolute; left: 0; right: 0; background: rgba(79, 70, 229, .10); border-left: 4px solid var(--accent); }
+.range-mark { position: absolute; left: 0; right: 0; border-top: 2px solid var(--accent); }
+.range-mark span { position: absolute; right: 4px; transform: translateY(-50%); background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.range-mark.end { border-top-style: dashed; }
+.ref-doc.marking { outline: 3px solid var(--accent); outline-offset: -3px; cursor: crosshair; }
+.ref-doc.marking .pdf-page { cursor: crosshair; }
 [hidden] { display: none !important; }

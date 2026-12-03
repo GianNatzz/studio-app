@@ -220,14 +220,21 @@ const CARDS_SCHEMA = {
   additionalProperties: false
 };
 
-// section (facoltativo): un paragrafo di pdfSectionRanges → solo il suo testo, dal titolo al paragrafo successivo.
-async function aiGenerateCards(d, from, to, onStatus, section) {
-  if (section) { from = section.from; to = section.to; }
-  const { blocks, images } = await docContentForAI(d, from, to, onStatus, section ? { fromY: section.fromY, toY: section.toY } : null);
+// part (facoltativo), per fare le flashcard di un pezzo solo:
+//  - { fromY, toY, label, range, existing }: tratto del PDF "da qui a qui" (dalla pagina from, altezza fromY, alla pagina to, altezza toY);
+//  - { text, label, existing }: testo incollato.
+// existing = carte già fatte su quel pezzo (da non ripetere); range viene salvato sulle carte per riconoscere i doppioni.
+async function aiGenerateCards(d, from, to, onStatus, part) {
+  let blocks, images = 0;
+  if (part && part.text != null) {
+    blocks = [{ type: 'text', text: `<testo_incollato documento="${d.title}">\n${part.text}\n</testo_incollato>` }];
+  } else {
+    ({ blocks, images } = await docContentForAI(d, from, to, onStatus, part ? { fromY: part.fromY, toY: part.toY } : null));
+  }
   const style = styleExamples();
-  const existing = cardsOfDoc(d.id).filter(c => section ? c.section === section.key
-    : (d.kind !== 'pdf' || !c.page || (c.page >= from && c.page <= to)))
-    .map(c => `- ${c.q}`).join('\n');
+  const existing = (part && part.existing ? part.existing : cardsOfDoc(d.id).filter(c => d.kind !== 'pdf' || !c.page || (c.page >= from && c.page <= to)))
+    .slice(-150).map(c => `- ${c.q}`).join('\n');
+  if (part) blocks.unshift({ type: 'text', text: `Fai le flashcard SOLO di questo pezzo (${part.label}), non del resto del documento.` });
   const instructions =
     'Crea le flashcard per studiare questo materiale.\n\n' +
     'Regole importanti:\n' +
@@ -235,11 +242,10 @@ async function aiGenerateCards(d, from, to, onStatus, section) {
     '2. Le definizioni usano le parole esatte del testo; il resto è scritto in modo compatto come fa lo studente. Non aggiungere informazioni che il testo non contiene e non perdere numeri, date, fonti ed esempi.\n' +
     '3. Le parole chiave sottolineate dallo studente sono i punti a cui tiene di più: devono comparire tutte.\n' +
     '4. ' + (style ? 'Imita lo stile delle flashcard scritte dallo studente qui sotto: come formula le domande, quanto sono lunghe le risposte, come tratta gli elenchi.' : 'Domande chiare e dirette, una informazione per carta (un elenco può stare in una sola carta).') + '\n' +
-    '5. Scrivi in italiano. Per ogni carta indica in "page" il numero della pagina da cui viene' + (d.kind === 'pdf' ? '.' : ' (usa 0).') + '\n' +
+    '5. Scrivi in italiano. Per ogni carta indica in "page" il numero della pagina da cui viene' + (d.kind === 'pdf' && !(part && part.text != null) ? '.' : ' (usa 0).') + '\n' +
     (existing ? '6. Lo studente ha già queste carte: non ripeterle.\n<carte_esistenti>\n' + existing + '\n</carte_esistenti>\n' : '') +
     (style ? `\n<stile_dello_studente>\n${style}\n</stile_dello_studente>\n` : '');
-  if (section) blocks.unshift({ type: 'text', text: `Questo è SOLO il paragrafo "${section.title}" (pagine ${from}–${to}): fai le flashcard solo di questo testo.` });
-  onStatus && onStatus(`Claude sta leggendo ${section ? `il paragrafo ${section.num}` : d.kind === 'pdf' ? `le pagine ${from}–${to}` : 'il documento'}${images ? ` (${images} scansionate)` : ''} e scrive le flashcard…`);
+  onStatus && onStatus(`Claude sta leggendo ${part ? part.label : d.kind === 'pdf' ? `le pagine ${from}–${to}` : 'il documento'}${images ? ` (${images} scansionate)` : ''} e scrive le flashcard…`);
   const res = await aiJson({
     effort: 'high',
     system: 'Sei un tutor che prepara flashcard per uno studente universitario italiano che usa la ripetizione spaziata.',
@@ -247,7 +253,7 @@ async function aiGenerateCards(d, from, to, onStatus, section) {
     schema: CARDS_SCHEMA,
     onProgress: n => onStatus && onStatus(`Claude sta scrivendo le flashcard… (${Math.round(n / 1000)}k caratteri)`)
   });
-  return res.cards.filter(c => c.q.trim() && c.a.trim()).map(c => (section ? { ...c, section: section.key } : c));
+  return res.cards.filter(c => c.q.trim() && c.a.trim()).map(c => ({ ...c, page: part && part.text != null ? (part.page || 0) : c.page, ...(part && part.range ? { range: part.range } : {}) }));
 }
 
 async function aiTestKey() {
