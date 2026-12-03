@@ -1211,6 +1211,7 @@ function viewSettings() {
     <h1>⚙︎ Impostazioni</h1>
     <p><a href="#/backup">💾 Backup (salva o ripristina tutti i dati) →</a></p>
     ${typeof syncCardHtml === 'function' ? syncCardHtml() : ''}
+    ${typeof pomoSettingsHtml === 'function' ? pomoSettingsHtml() : ''}
     <div class="card">
       <h2 style="margin-top:0">Intelligenza artificiale (Claude)</h2>
       <p class="small">Serve per <b>✨ Genera con AI</b>, il <b>ritaglio della risposta</b>, i <b>SUM</b> dei capitoli e la <b>chat</b>. Scegli come collegare Claude:</p>
@@ -1244,6 +1245,7 @@ function viewSettings() {
       <div class="row" style="margin-top:10px"><button class="primary" id="style-save">Salva</button><span class="muted small" id="style-status"></span></div>
     </div>`;
   if (typeof wireSyncCard === 'function') wireSyncCard();
+  if (typeof wirePomoSettings === 'function') wirePomoSettings();
   const $ks = document.getElementById('k-status');
   document.querySelectorAll('input[name="ai-mode"]').forEach(r => r.onchange = () => {
     try { localStorage.setItem(AI_MODE, r.value); } catch (e) { /* ok */ }

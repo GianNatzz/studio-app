@@ -23,4 +23,4 @@ Ponte (`ponte.py`, avvio con "Avvia Studio.command" / "(Wi-Fi)", istruzioni in `
 - Le flashcard generate: devono coprire la TOTALITÀ delle informazioni del testo, senza dare nulla per scontato. Prima di proporne, studiare le carte già scritte dall'utente (domanda/risposta, lunghezza, formulazione) e imitarne lo stile.
 
 ## Idee future (non ancora fatte)
-Piano di studio con esami, timer concentrazione con statistiche, riassunti/quiz dagli appunti, schemi visivi dei concetti, sincronizzazione Mac/telefono.
+Piano di studio con esami, statistiche del timer (il pomodoro c'è già: `timer.js`, nella barra in alto, durate in ⚙︎ Impostazioni, stato in `studio-pomodoro`), riassunti/quiz dagli appunti, schemi visivi dei concetti, sincronizzazione Mac/telefono.
