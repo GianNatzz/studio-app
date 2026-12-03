@@ -56,16 +56,22 @@ function pomoNextPhase(s) {
   return 'study';
 }
 
-// Fine fase: la successiva è pronta ma aspetta un tuo clic; il quadratino lampeggia.
+// Fine studio: la pausa parte da sola. Fine pausa: lo studio è pronto ma aspetta un tuo clic (il quadratino lampeggia).
 function pomoFinish(s, silent) {
-  if (s.phase === 'study') {
+  const wasStudy = s.phase === 'study', endedAt = s.endAt || Date.now();
+  if (wasStudy) {
     s.cycle = (s.cycle || 0) + 1;
     s.today.count++; s.today.minutes += Math.round((s.length || pomoLen('study')) / 60000);
   }
   const next = pomoNextPhase(s);
   if (!silent) pomoBeep(next !== 'study');
   if (next === 'long') s.cycle = 0;
-  Object.assign(s, { phase: next, running: false, remaining: pomoLen(next), endAt: null, ended: true, length: 0 });
+  if (wasStudy) {
+    // La pausa conta da quando sono scaduti i minuti di studio (anche se l'app era chiusa in quel momento).
+    Object.assign(s, { phase: next, running: true, remaining: pomoLen(next), endAt: endedAt + pomoLen(next), ended: false, length: pomoLen(next) });
+  } else {
+    Object.assign(s, { phase: next, running: false, remaining: pomoLen(next), endAt: null, ended: true, length: 0 });
+  }
   pomoSave(s);
 }
 
@@ -82,7 +88,8 @@ let pomoEl = null, pomoMenuOpen = false;
 function pomoRender() {
   if (!pomoEl) return;
   const s = pomoLoad();
-  if (s.running && pomoLeft(s) <= 0) pomoFinish(s);
+  // (se l'app è rimasta chiusa a lungo, possono essere finite sia lo studio sia la pausa)
+  for (let i = 0; i < 2 && s.running && pomoLeft(s) <= 0; i++) pomoFinish(s, i > 0);
   const ph = POMO_PHASES[s.phase], left = pomoLeft(s);
   pomoEl.className = `pomo ${s.phase === 'study' ? 'is-study' : 'is-break'}${s.running ? ' running' : ''}${s.ended ? ' ended' : ''}`;
   pomoEl.querySelector('.pomo-ic').textContent = ph.icon;
@@ -158,7 +165,7 @@ function pomoSettingsHtml() {
   const f = (id, label, v, min, max) => `<label class="inline pomo-cfg">${label}<input type="number" id="${id}" min="${min}" max="${max}" value="${v}" inputmode="numeric"></label>`;
   return `<div class="card">
     <h2 style="margin-top:0">🍅 Timer di studio</h2>
-    <p class="muted small">Il timer è nella barra in alto e ti segue in tutta l'app. A fine fase suona e lampeggia: la fase successiva parte quando premi ▶.</p>
+    <p class="muted small">Il timer è nella barra in alto e ti segue in tutta l'app. Finito lo studio suona e la pausa parte da sola; finita la pausa suona e lampeggia: lo studio riparte quando premi ▶.</p>
     <div class="row" style="gap:10px 18px">
       ${f('pomo-study', 'Studio (min)', c.study, 1, 180)}
       ${f('pomo-short', 'Pausa (min)', c.short, 1, 60)}
