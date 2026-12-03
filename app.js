@@ -369,9 +369,9 @@ function viewDoc(id, tab, extra, extra2) {
   const n = cardsOfDoc(id).length;
   const tabs = [['testo', d.kind === 'pdf' ? 'PDF' : 'Testo'], ['parole', `Parole chiave (${d.highlights.length})`], ['flashcard', `Flashcard (${n})`]];
   $app.innerHTML = `
-    <a href="#/materia/${s.id}" class="small">← ${esc(s.name)}</a>
-    <h1>${KIND_ICON[d.kind] || ''} ${esc(d.title)}</h1>
-    <div class="tabs">${tabs.map(([k, l]) => `<a href="#/doc/${id}/${k}" class="${k === tab ? 'active' : ''}">${l}</a>`).join('')}
+    <div class="doc-head"><a href="#/materia/${s.id}" class="small" title="Torna a ${esc(s.name)}">← ${esc(s.name)}</a>
+    <h1 title="${esc(d.title)}">${KIND_ICON[d.kind] || ''} ${esc(d.title)}</h1></div>
+    <div class="tabs doc-tabs">${tabs.map(([k, l]) => `<a href="#/doc/${id}/${k}" class="${k === tab ? 'active' : ''}">${l}</a>`).join('')}
       <a href="#/doc/${id}/modifica" class="${tab === 'modifica' ? 'active' : ''}">⚙︎</a></div>
     <div id="tab"></div>`;
   const $tab = document.getElementById('tab');
@@ -447,8 +447,8 @@ async function tabPdf(d, $tab, focusPage, focusId) {
   $tab.innerHTML = `
     <div class="pdf-toolbar">
       <div class="seg">
-        <button type="button" class="on" id="m-text">✏️ <span class="lbl-long">Sottolinea </span>testo</button>
-        <button type="button" id="m-zone">▭ <span class="lbl-long">Evidenzia </span>zona</button>
+        <button type="button" class="on" id="m-text" title="Seleziona parole o righe: vengono sottolineate subito. Tocca una sottolineatura per toglierla, oppure usa ↶ Annulla.">✏️ <span class="lbl-long">Sottolinea </span>testo</button>
+        <button type="button" id="m-zone" title="Trascina un riquadro su una zona (schemi, immagini, pagine scansionate). Torna su &quot;Sottolinea testo&quot; per toglierne una toccandola.">▭ <span class="lbl-long">Evidenzia </span>zona</button>
       </div>
       <div class="seg zoom" title="Ingrandisci o rimpicciolisci il PDF">
         <button type="button" id="z-out" aria-label="Rimpicciolisci">−</button>
