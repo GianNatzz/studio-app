@@ -258,6 +258,7 @@ function drawHighlights(d, div, focusId) {
   }
   drawKeyNotes(d, div);
   drawNotes(d, div);
+  if (typeof drawCoverageOn === 'function' && div.closest('#ref-doc')) drawCoverageOn(d, div);
   if (div.closest('.sum-on')) drawChapterSums(d, div);
 }
 
@@ -1068,4 +1069,87 @@ function openNoteEditor(d, div, nt, isNew) {
     if (e.key === 'Escape') { e.preventDefault(); if (isNew && !ta.value.trim()) close(false); else close(true); }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); close(true); }
   });
+}
+
+/* ---------- Dove sta nel PDF il testo di una flashcard ---------- */
+// Righe di una pagina con la loro posizione: [{ y, h, t }] (t = testo minuscolo, senza accenti né spazi).
+const lineCache = new Map();
+async function pdfLines(d, n) {
+  const key = d.id + ':' + n;
+  if (lineCache.has(key)) return lineCache.get(key);
+  const page = await (await getPdf(d.id)).getPage(n);
+  const vp = page.getViewport({ scale: 1 });
+  const tc = await page.getTextContent();
+  let ws = tc.items.filter(i => i.str && i.str.trim()).map(i => {
+    const fh = Math.hypot(i.transform[2], i.transform[3]) || i.height;
+    const [x] = vp.convertToViewportPoint(i.transform[4], i.transform[5]);
+    return { x: x / vp.width, y: itemTopY(i, vp), h: fh / vp.height, t: i.str };
+  });
+  if (!ws.length) ws = ((await IDB.get(`ocr:${d.id}:${n}`)) || []).map(w => ({ x: w.x, y: w.y, h: w.h, t: w.t }));
+  ws = ws.filter(w => w.h > 0 && w.h < 0.08).sort((a, b) => a.y - b.y || a.x - b.x);
+  const lines = [];
+  for (const w of ws) {
+    const l = lines.find(l => Math.abs(l.y + l.h / 2 - (w.y + w.h / 2)) < Math.min(l.h, w.h) * 0.5);
+    if (l) { const b = Math.max(l.y + l.h, w.y + w.h); l.y = Math.min(l.y, w.y); l.h = b - l.y; l.ws.push(w); }
+    else lines.push({ y: w.y, h: w.h, ws: [w] });
+  }
+  const out = lines.sort((a, b) => a.y - b.y).map(l => ({ y: l.y, h: l.h, t: fold(l.ws.sort((a, b) => a.x - b.x).map(w => w.t).join(' ')).replace(/[^\p{L}\p{N}]+/gu, '') }));
+  lineCache.set(key, out);
+  return out;
+}
+const squash = t => fold(t.replace(/-\s*\n\s*/g, '')).replace(/[^\p{L}\p{N}]+/gu, '');
+
+// Testo copiato dal PDF (es. "Incolla testo"): cerco le sue righe nel PDF e restituisco il tratto { from, to } (come "Da qui a qui").
+async function locateExactText(d, text, hintPage) {
+  const T = squash(text);
+  if (T.length < 20) return null;
+  const pdf = await getPdf(d.id);
+  const pagesToTry = hintPage ? [hintPage - 1, hintPage, hintPage + 1, hintPage + 2].filter(n => n >= 1 && n <= pdf.numPages) : Array.from({ length: pdf.numPages }, (_, i) => i + 1);
+  const hits = [];
+  for (const n of pagesToTry) {
+    const ls = await pdfLines(d, n);
+    ls.forEach((l, i) => {
+      if (l.t.length < 12) return;
+      let len = T.includes(l.t) ? l.t.length : l.t.includes(T) ? T.length : 0;
+      // Righe prese a metà: il testo incollato finisce dentro la riga, o comincia a metà riga.
+      for (let m = l.t.length - 1; !len && m >= 12; m--) if (T.endsWith(l.t.slice(0, m)) || T.startsWith(l.t.slice(-m))) len = m;
+      if (len) hits.push({ page: n, i, y: l.y, h: l.h, len });
+    });
+  }
+  if (!hits.length) return null;
+  // Gruppi di righe vicine (al massimo 3 righe saltate, o il passaggio alla pagina dopo): tengo il più grande.
+  const groups = [[hits[0]]];
+  for (const h of hits.slice(1)) {
+    const g = groups[groups.length - 1], p = g[g.length - 1];
+    if ((h.page === p.page && h.i - p.i <= 4) || (h.page === p.page + 1 && h.i <= 4)) g.push(h); else groups.push([h]);
+  }
+  const best = groups.sort((a, b) => b.reduce((s, h) => s + h.len, 0) - a.reduce((s, h) => s + h.len, 0))[0];
+  const a = best[0], b = best[best.length - 1];
+  return { from: { page: a.page, y: Math.min(1, a.y + 0.008) }, to: { page: b.page, y: Math.min(1, b.y + b.h) } };
+}
+
+// Flashcard senza tratto: cerco il paragrafo della sua pagina con più parole in comune con domanda e risposta.
+// Se non lo trovo con sicurezza, restituisco tutta la pagina (whole: true).
+const STOP = new Set('della delle dello degli dalla dalle dagli nella nelle negli sulla sulle sono come anche quando quale quali questo questa questi queste quello quella cosa cosè sempre perché perche oppure ogni loro essere viene vengono tutto tutti tutte molto ancora però pero dopo prima mentre fino senza verso altro altri altre stesso stessa'.split(' '));
+async function locateCardSpot(d, card) {
+  const pdf = await getPdf(d.id);
+  const words = [...new Set(fold(`${card.q} ${card.a}`).split(/[^\p{L}\p{N}]+/u).filter(w => (w.length >= 4 || /\d/.test(w)) && !STOP.has(w)))];
+  if (!words.length) return card.page ? { from: { page: card.page, y: 0.012 }, to: { page: card.page, y: 1 }, whole: true } : null;
+  const pagesToTry = card.page ? [card.page] : Array.from({ length: Math.min(pdf.numPages, 300) }, (_, i) => i + 1);
+  let best = null;
+  for (const n of pagesToTry) {
+    const ls = await pdfLines(d, n);
+    if (!ls.length) continue;
+    const paras = await pdfParagraphs(d, n);
+    for (const p of paras) {
+      const t = ls.filter(l => l.y + l.h / 2 >= p.top - 0.002 && l.y + l.h / 2 <= p.bottom + 0.002).map(l => l.t).join('');
+      if (!t) continue;
+      const found = words.filter(w => t.includes(w.replace(/[^\p{L}\p{N}]+/gu, ''))).length;
+      const score = found / words.length;
+      if (!best || score > best.score) best = { score, found, page: n, p };
+    }
+  }
+  if (best && best.score >= 0.35 && best.found >= 2) return { from: { page: best.page, y: Math.min(1, best.p.top + 0.008) }, to: { page: best.page, y: Math.min(1, best.p.bottom + 0.003) } };
+  const pg = card.page || (best && best.score >= 0.5 ? best.page : 0);
+  return pg ? { from: { page: pg, y: 0.012 }, to: { page: pg, y: 1 }, whole: true } : null;
 }

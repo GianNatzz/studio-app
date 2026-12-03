@@ -943,6 +943,7 @@ function tabCards(d, $tab, editingId) {
     <div class="cards-layout">
       <div class="ref-col">
         <div class="ref-head muted small" id="ref-head">Il documento, da tenere sott'occhio mentre scrivi</div>
+        ${isPdf ? `<label class="cov-toggle small"><input type="checkbox" id="cov-show" ${covOn() ? 'checked' : ''}> 🃏 Segna i pezzi con flashcard già fatte <span class="muted" id="cov-count"></span></label>` : ''}
         <div id="ref-slot"></div>
       </div>
       <div class="cards-col">
@@ -988,10 +989,15 @@ function tabCards(d, $tab, editingId) {
     slot.replaceWith(ref);
     refViewer = null;
     if (isPdf) {
-      mountPdfViewer(d, ref, { onCrop: onRefCrop, remember: true }).then(v => { refViewer = v; });
+      mountPdfViewer(d, ref, { onCrop: onRefCrop, remember: true }).then(v => { refViewer = v; covRefresh(d); });
     } else { ref.classList.add('reading'); if (d.kind === 'word') ref.classList.add('word-doc'); fillReading(d, ref); }
   }
   if (refViewer) refViewer.setZoneMode(false);
+  if (isPdf) {
+    if (keepRef) covRefresh(d);
+    const cs = document.getElementById('cov-show');
+    cs.onchange = () => { try { localStorage.setItem(COV_KEY, cs.checked ? '1' : '0'); } catch (e) { /* ok */ } covDrawAll(d); };
+  }
 
   ['q', 'a'].forEach(renderDraftImgs);
   const f = document.getElementById('card-form');
@@ -1049,6 +1055,113 @@ function tabCards(d, $tab, editingId) {
     db.cards = db.cards.filter(c => c.id !== b.dataset.del);
     save(); tabCards(d, $tab); updateCardsTabCount(d);
     toast('Flashcard eliminata · ↶ per annullare');
+  });
+}
+
+/* ---------- Pezzi del PDF che hanno già flashcard (nel PDF accanto alle flashcard) ---------- */
+// Ogni carta ha il suo tratto: quello di "Da qui a qui" / testo incollato (range), oppure quello che trovo io
+// cercando nel PDF le parole della domanda e della risposta (spot, salvato sulla carta; whole = solo la pagina).
+const COV_KEY = 'studio-cov-show';
+const covOn = () => { try { return localStorage.getItem(COV_KEY) !== '0'; } catch (e) { return true; } };
+const cardZone = c => (c.range && c.range.from && c.range.to ? c.range : (c.spot && c.spot.from ? c.spot : null));
+const cardSig = c => { let h = 0; for (const ch of `${c.q}|${c.a}|${c.page || 0}`) h = (h * 31 + ch.charCodeAt(0)) | 0; return String(h); };
+let covGroupsNow = [];
+
+function covGroups(d) {
+  const m = new Map();
+  for (const c of cardsOfDoc(d.id).sort((a, b) => a.createdAt - b.createdAt)) {
+    const z = cardZone(c);
+    if (!z) continue;
+    const k = `${z.from.page}:${z.from.y.toFixed(3)}-${z.to.page}:${z.to.y.toFixed(3)}${z.whole ? 'w' : ''}`;
+    if (!m.has(k)) m.set(k, { k, z, cards: [] });
+    m.get(k).cards.push(c);
+  }
+  return [...m.values()].sort((a, b) => a.z.from.page - b.z.from.page || a.z.from.y - b.z.from.y);
+}
+
+function drawCoverageOn(d, div) {
+  div.querySelectorAll('.cov-layer, .cov-pop').forEach(l => l.remove());
+  if (!covOn() || !div.closest('#ref-doc')) return;
+  const n = Number(div.dataset.page);
+  const gs = covGroupsNow.filter(g => n >= g.z.from.page && n <= g.z.to.page);
+  if (!gs.length) return;
+  const layer = document.createElement('div');
+  layer.className = 'cov-layer';
+  let html = '', lastTop = -1, stack = 0;
+  for (const g of gs) {
+    const a = g.z.from, b = g.z.to;
+    const top = n === a.page ? Math.max(0, a.y - 0.012) : 0, bottom = n === b.page ? Math.min(1, b.y + 0.004) : 1;
+    html += `<div class="cov-zone${g.z.whole ? ' whole' : ''}" style="top:${top * 100}%;height:${Math.max(0, bottom - top) * 100}%"></div>`;
+    if (n === a.page) {
+      stack = Math.abs(top - lastTop) < 0.03 ? stack + 1 : 0;
+      lastTop = top;
+      const nn = g.cards.length;
+      html += `<button type="button" class="cov-chip${g.z.whole ? ' whole' : ''}" data-k="${g.k}" style="top:${top * 100}%;right:${4 + stack * 52}px" title="${nn} flashcard ${g.z.whole ? 'in questa pagina (punto preciso non trovato)' : 'su questo pezzo'}: tocca per vederle" aria-label="${nn} flashcard: mostra">🃏 ${nn}${g.z.whole ? ' · pag.' : ''}</button>`;
+    }
+  }
+  layer.innerHTML = html;
+  layer.querySelectorAll('.cov-chip').forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    const g = covGroupsNow.find(x => x.k === b.dataset.k);
+    if (g) openCovPop(d, div, g, b);
+  });
+  div.appendChild(layer);
+}
+
+function covDrawAll(d) {
+  covGroupsNow = covGroups(d);
+  const ref = document.getElementById('ref-doc');
+  if (!ref) return;
+  ref.querySelectorAll('.pdf-page').forEach(div => drawCoverageOn(d, div));
+  const cnt = document.getElementById('cov-count');
+  if (cnt) {
+    const n = covGroupsNow.reduce((s, g) => s + g.cards.length, 0);
+    cnt.textContent = n ? `(${n} flashcard in ${covGroupsNow.length} pezz${covGroupsNow.length === 1 ? 'o' : 'i'})` : '';
+  }
+}
+
+// Disegno subito quello che so, poi cerco nel PDF il punto delle carte che non lo sanno ancora.
+let covBusy = false;
+async function covRefresh(d) {
+  covDrawAll(d);
+  if (covBusy || d.kind !== 'pdf') return;
+  const todo = cardsOfDoc(d.id).filter(c => !(c.range && c.range.to) && !(c.spot && c.spot.sig === cardSig(c)));
+  if (!todo.length) return;
+  covBusy = true;
+  try {
+    for (const c of todo) {
+      let z = null;
+      try { z = await locateCardSpot(d, c); } catch (e) { console.error(e); }
+      c.spot = z ? { from: z.from, to: z.to, ...(z.whole ? { whole: true } : {}), sig: cardSig(c) } : { sig: cardSig(c) };
+    }
+    save({ undo: false });
+  } finally { covBusy = false; }
+  if (document.getElementById('ref-doc')) covDrawAll(d);
+}
+
+function openCovPop(d, div, g, chip) {
+  div.querySelectorAll('.cov-pop').forEach(p => p.remove());
+  const pop = document.createElement('div');
+  pop.className = 'cov-pop';
+  const top = parseFloat(chip.style.top) / 100;
+  if (top > 0.55) pop.style.bottom = (1 - top) * 100 + '%'; else pop.style.top = `calc(${top * 100}% + 26px)`;
+  const cut = t => (t.length > 220 ? t.slice(0, 220) + '…' : t);
+  pop.innerHTML = `
+    <div class="cov-pop-head"><b>🃏 ${g.cards.length} flashcard ${g.z.whole ? `a pag. ${g.z.from.page}` : 'su questo pezzo'}</b><button type="button" class="link cov-x" aria-label="Chiudi">✕</button></div>
+    ${g.z.whole ? '<p class="muted small" style="margin:0 0 6px">Non ho trovato il paragrafo preciso: è segnata la pagina.</p>' : ''}
+    ${g.cards.map(c => `<div class="cov-card"><div class="fc-q">${esc(c.q)}</div><div class="fc-a">${esc(cut(c.a))}</div>
+      <button type="button" class="link" data-covedit="${c.id}">Modifica</button></div>`).join('')}`;
+  div.appendChild(pop);
+  const close = () => { pop.remove(); document.removeEventListener('pointerdown', out, true); };
+  const out = e => { if (!pop.contains(e.target) && !e.target.closest('.cov-chip')) close(); };
+  setTimeout(() => document.addEventListener('pointerdown', out, true), 0);
+  pop.addEventListener('click', e => e.stopPropagation());
+  pop.querySelector('.cov-x').onclick = close;
+  pop.querySelectorAll('[data-covedit]').forEach(b => b.onclick = () => {
+    close();
+    const $tab = document.getElementById('tab');
+    tabCards(d, $tab, b.dataset.covedit);
+    document.getElementById('card-form').scrollIntoView({ block: 'center' });
   });
 }
 
@@ -1297,7 +1410,11 @@ function wireAiPanel(d, $tab) {
           page = texts.findIndex(t => t.replace(/\s+/g, ' ').includes(probe)) + 1;
         } catch (e) { /* ok: senza pagina */ }
       }
-      part = { text, label: 'testo incollato dallo studente', page, existing: cardsOfDoc(d.id) };
+      // Dove sta esattamente nel PDF (così le carte sanno il loro tratto, come con "Da qui a qui").
+      let loc = null;
+      try { loc = await locateExactText(d, text, page); } catch (e) { /* ok */ }
+      if (loc) page = loc.from.page;
+      part = { text, label: 'testo incollato dallo studente', page, existing: loc ? cardsInRange(d, loc) : cardsOfDoc(d.id), ...(loc ? { range: loc } : {}) };
     } else if (d.kind === 'pdf') {
       from = Math.max(1, Number(document.getElementById('ai-from').value) || 1);
       to = Math.min(d.pages || from, Math.max(from, Number(document.getElementById('ai-to').value) || from));

@@ -657,3 +657,25 @@ body.focus-mode .pomo-menu { right: auto; left: 50%; transform: translateX(-50%)
 .note-cover { display: inline-flex; align-items: center; gap: 4px; margin: 0 4px 0 2px; font-weight: 500; white-space: nowrap; }
 .note-cover input { margin: 0; }
 @media (max-width: 360px) { .pdf-toolbar .m-ic { display: none; } }
+
+/* Pezzi del PDF che hanno già flashcard (PDF accanto alle flashcard) */
+.cov-toggle { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; margin: 0 0 6px; font-weight: 500; }
+.cov-toggle input { margin: 0; }
+.cov-layer { position: absolute; inset: 0; z-index: 7; pointer-events: none; }
+.cov-zone { position: absolute; left: 0; right: 0; background: rgba(21, 128, 61, .09); border-left: 4px solid var(--ok); }
+.cov-zone.whole { background: rgba(21, 128, 61, .04); border-left-style: dashed; }
+.cov-chip {
+  position: absolute; pointer-events: auto; transform: translateY(-50%); min-height: 0;
+  padding: 2px 8px; border: none; border-radius: 999px; background: var(--ok); color: #fff;
+  font-size: 11px; font-weight: 700; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.2); cursor: pointer;
+}
+.cov-chip.whole { background: #4d7c5d; }
+.cov-pop {
+  position: absolute; right: 4px; z-index: 9; width: min(340px, 94%); max-height: 55%; overflow: auto;
+  background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.25); padding: 8px 10px; font-size: 13px;
+}
+.cov-pop-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+.cov-card { border-top: 1px solid var(--line); padding: 6px 0; }
+.cov-card .fc-a { margin-top: 2px; }
+.cov-card .link { padding: 2px 0; min-height: 0; color: var(--accent); }
