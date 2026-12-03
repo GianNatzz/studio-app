@@ -564,3 +564,15 @@ body.focus-mode .pomo-menu { right: auto; left: 50%; transform: translateX(-50%)
   body.focus-mode .chat-fab { bottom: calc(14px + env(safe-area-inset-bottom)); }
   body.focus-mode .pomo-menu { left: 8px; transform: none; }
 }
+
+/* Flashcard per paragrafo: elenco dei paragrafi numerati */
+.ai-mode { margin: 6px 0 10px; }
+.ai-secs { margin-bottom: 10px; }
+.ai-sec-list { max-height: 300px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.ai-sec { display: flex; align-items: baseline; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 15px; }
+.ai-sec:last-child { border-bottom: none; }
+.ai-sec:hover { background: var(--accent-soft); }
+.ai-sec input { flex-shrink: 0; transform: translateY(2px); }
+.ai-sec.has .nowrap { color: var(--accent); }
+.nowrap { white-space: nowrap; }
+[hidden] { display: none !important; }

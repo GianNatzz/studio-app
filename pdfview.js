@@ -720,6 +720,78 @@ function attachPinch(viewer) {
   el.addEventListener('touchcancel', end);
 }
 
+/* ---------- Paragrafi numerati (1.2, 3.4.1 …): per fare le flashcard di un solo paragrafo ---------- */
+// Un paragrafo va dal suo titolo fino al titolo successivo (paragrafo o capitolo), anche su più pagine.
+const sectionCache = new Map();
+const itemTopY = (i, vp) => {
+  const fh = Math.hypot(i.transform[2], i.transform[3]) || i.height;
+  return (vp.convertToViewportPoint(i.transform[4], i.transform[5])[1] - fh) / vp.height;
+};
+async function pdfSections(d) {
+  if (sectionCache.has(d.id)) return sectionCache.get(d.id);
+  const pdf = await getPdf(d.id);
+  const found = [];
+  const isSec = t => /^\s*\d{1,2}\.\d{1,2}(?:\.\d{1,2})?\.?\s+\S/.test(t) && t.trim().length <= 140;
+  const isToc = t => /[\s.…]\d{1,4}$/.test(t.trim()); // riga dell'indice: "1.2 Titolo ........ 14" (finisce col numero di pagina)
+  const clean = t => t.replace(/\s+/g, ' ').trim();
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const page = await pdf.getPage(n);
+    const vp = page.getViewport({ scale: 1 });
+    const tc = await page.getTextContent();
+    const lines = [];
+    if (tc.items.some(i => i.str && i.str.trim())) {
+      let line = '', y = null;
+      const flush = () => { if (line.trim()) lines.push({ t: line, y: y || 0 }); line = ''; y = null; };
+      for (const i of tc.items) {
+        if (y === null && i.str.trim()) y = itemTopY(i, vp);
+        line += i.str;
+        if (i.hasEOL) flush();
+      }
+      flush();
+    } else {
+      // Pagina scansionata trasformata in testo: rimetto insieme le righe dalle parole riconosciute.
+      const words = (await IDB.get(`ocr:${d.id}:${n}`)) || [];
+      words.forEach(w => {
+        const l = lines.find(x => Math.abs(x.y - w.y) < w.h * 0.6);
+        if (l) l.t += ' ' + w.t; else lines.push({ t: w.t, y: w.y });
+      });
+      lines.sort((a, b) => a.y - b.y);
+    }
+    const here = lines.filter(l => isSec(l.t));
+    // Pagina dell'indice: tanti titoli numerati con il numero di pagina in fondo → la salto.
+    if (here.length >= 3 && here.filter(l => isToc(l.t)).length >= here.length / 2) continue;
+    here.forEach(l => {
+      const title = clean(l.t), num = title.match(/^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?/)[0];
+      found.push({ page: n, y: l.y, title, num });
+    });
+  }
+  // Stesso numero comparso due volte (es. nel testo che rimanda a "vedi 1.2"): tengo il primo che sembra un titolo.
+  const seen = new Set();
+  const out = found.filter(x => { if (seen.has(x.num)) return false; seen.add(x.num); return true; });
+  sectionCache.set(d.id, out);
+  return out;
+}
+const sectionKey = s => s.page + ':' + s.num;
+
+// Paragrafi con dove iniziano e finiscono: { key, num, title, from, fromY, to, toY (null = fino in fondo alla pagina) }.
+async function pdfSectionRanges(d) {
+  const secs = await pdfSections(d);
+  if (!secs.length) return [];
+  const chs = chapterStarts(await pdfChapters(d));
+  const numPages = d.pages || (await getPdf(d.id)).numPages;
+  const bounds = [...secs.map(s => ({ page: s.page, y: s.y })), ...chs.map(c => ({ page: c.page, y: c.y }))]
+    .sort((a, b) => a.page - b.page || a.y - b.y);
+  return secs.map(s => {
+    const next = bounds.find(b => b.page > s.page || (b.page === s.page && b.y > s.y + 0.005));
+    let to = numPages, toY = null;
+    if (next) {
+      if (next.y < 0.06) to = Math.max(s.page, next.page - 1);   // il successivo inizia in cima alla pagina
+      else { to = next.page; toY = next.y; }
+    }
+    return { key: sectionKey(s), num: s.num, title: s.title, from: s.page, fromY: s.y, to, toY };
+  });
+}
+
 /* ---------- SUM: anteprima di ogni capitolo ("Leggi il SUM" accanto all'inizio del capitolo) ---------- */
 // Inizi veri dei capitoli: tolgo le pagine dell'indice (dove compaiono tanti "Cap. N") e i doppioni dello stesso numero.
 function chapterStarts(chs) {
@@ -728,8 +800,11 @@ function chapterStarts(chs) {
   let list = chs.filter(c => perPage.get(c.page) < 3);
   if (!list.length) list = chs;
   const num = c => (c.title.match(/\d+/) || [''])[0];
-  const seen = new Set();
-  return list.filter(c => { const k = num(c); if (seen.has(k)) return false; seen.add(k); return true; });
+  // Stesso capitolo due volte: tengo la riga che non finisce col numero di pagina (quella dell'indice, es. "Cap. 1 L'azienda 2").
+  const toc = c => /[\s.…]\d{1,4}$/.test(c.title.replace(/^\s*cap(?:\.|itolo)\s*\d+/i, '').trim());
+  const best = new Map();
+  list.forEach(c => { const k = num(c), b = best.get(k); if (!b || (toc(b) && !toc(c))) best.set(k, c); });
+  return list.filter(c => best.get(num(c)) === c);
 }
 const sumKey = c => c.page + ':' + c.title;
 const SUM_LEVELS = ['', 'Facile', 'Abbastanza facile', 'Medio', 'Impegnativo', 'Difficile'];

@@ -1143,25 +1143,69 @@ function aiPanelHtml(d) {
       <summary><b>✨ Genera flashcard con AI</b></summary>
       ${aiReady() ? `
         <p class="muted small">Claude legge ${pages ? 'le pagine scelte' : 'il documento'} e scrive le flashcard coprendo <b>tutte</b> le informazioni, imitando lo stile delle carte che hai scritto tu. Prima di aggiungerle le controlli una per una.</p>
-        <div class="row">
+        ${pages ? `<div class="seg ai-mode" role="group" aria-label="Cosa usare">
+          <button type="button" data-m="pages" class="${aiPick.mode === 'pages' ? 'on' : ''}">Per pagine</button>
+          <button type="button" data-m="secs" class="${aiPick.mode === 'secs' ? 'on' : ''}">Per paragrafo</button>
+        </div>` : ''}
+        <div class="row" id="ai-pages" ${pages && aiPick.mode === 'secs' ? 'hidden' : ''}>
           ${pages ? `<label class="inline">Pagine da <input type="number" id="ai-from" min="1" max="${pages}" value="1"></label>
           <label class="inline">a <input type="number" id="ai-to" min="1" max="${pages}" value="${Math.min(pages, 10)}"></label>
           <span class="muted small">di ${pages}</span>` : ''}
-          <button type="button" class="primary" id="ai-go">✨ Genera</button>
         </div>
+        ${pages ? `<div id="ai-secs" class="ai-secs" ${aiPick.mode === 'secs' ? '' : 'hidden'}><p class="muted small">Cerco i paragrafi numerati (1.1, 1.2…)…</p></div>` : ''}
+        <div class="row"><button type="button" class="primary" id="ai-go">✨ Genera</button></div>
         <p class="muted small" id="ai-status"></p>
         <div id="ai-results"></div>`
       : `<p class="small">Per usare l'AI collega Claude (il tuo piano tramite il ponte sul Mac, oppure una chiave API). <a href="#/impostazioni">Scegli in ⚙︎ Impostazioni →</a></p>`}
     </details>`;
 }
 
+// Per pagine o per paragrafo (ricordo la scelta finché l'app resta aperta).
+const aiPick = { mode: 'pages', secs: new Set() };
+let aiSecRanges = null;
+async function fillAiSections(d) {
+  const box = document.getElementById('ai-secs');
+  if (!box) return;
+  let ranges;
+  try { ranges = await pdfSectionRanges(d); } catch (e) { console.error(e); box.innerHTML = '<p class="form-err">Non riesco a leggere i paragrafi di questo PDF.</p>'; return; }
+  if (!document.body.contains(box)) return;
+  aiSecRanges = { docId: d.id, ranges };
+  if (!ranges.length) {
+    box.innerHTML = '<p class="muted small">Non ho trovato paragrafi numerati (tipo "1.2 Titolo") in questo PDF: usa "Per pagine". Se è scansionato, prima trasformalo in testo.</p>';
+    return;
+  }
+  const count = key => db.cards.filter(c => c.docId === d.id && c.section === key).length;
+  box.innerHTML = `<p class="muted small">Scegli uno o più paragrafi: Claude legge solo il loro testo, dal titolo fino al paragrafo successivo.</p>
+    <div class="ai-sec-list">${ranges.map(r => {
+      const n = count(r.key);
+      return `<label class="ai-sec${n ? ' has' : ''}"><input type="checkbox" data-sec="${esc(r.key)}" ${aiPick.secs.has(r.key) ? 'checked' : ''}>
+        <span class="grow"><b>${esc(r.num)}</b> ${esc(r.title.slice(r.num.length).replace(/^[.\s]+/, ''))}</span>
+        <span class="muted small nowrap">${r.from === r.to ? 'p. ' + r.from : `p. ${r.from}–${r.to}`}${n ? ` · ${n} 🃏` : ''}</span></label>`;
+    }).join('')}</div>`;
+  box.querySelectorAll('[data-sec]').forEach(cb => cb.onchange = () => { cb.checked ? aiPick.secs.add(cb.dataset.sec) : aiPick.secs.delete(cb.dataset.sec); });
+}
+
 function wireAiPanel(d, $tab) {
   const go = document.getElementById('ai-go');
   if (!go) return;
   renderAiResults(d, $tab);
+  if (d.kind === 'pdf') {
+    if (aiSecRanges && aiSecRanges.docId !== d.id) { aiSecRanges = null; aiPick.secs.clear(); }
+    const panel = document.getElementById('ai-panel');
+    let filled = false;
+    const showMode = () => {
+      panel.querySelectorAll('.ai-mode button').forEach(b => b.classList.toggle('on', b.dataset.m === aiPick.mode));
+      document.getElementById('ai-pages').hidden = aiPick.mode === 'secs';
+      document.getElementById('ai-secs').hidden = aiPick.mode !== 'secs';
+      if (aiPick.mode === 'secs' && !filled) { filled = true; fillAiSections(d); }
+    };
+    panel.querySelectorAll('.ai-mode button').forEach(b => b.onclick = () => { aiPick.mode = b.dataset.m; showMode(); });
+    showMode();
+  }
   go.onclick = async () => {
     const $st = document.getElementById('ai-status');
     let from = 1, to = 1;
+    if (d.kind === 'pdf' && aiPick.mode === 'secs') return generateBySections(d, $tab, go);
     if (d.kind === 'pdf') {
       from = Math.max(1, Number(document.getElementById('ai-from').value) || 1);
       to = Math.min(d.pages || from, Math.max(from, Number(document.getElementById('ai-to').value) || from));
@@ -1181,6 +1225,35 @@ function wireAiPanel(d, $tab) {
     }
     go.disabled = false;
   };
+}
+
+// Flashcard di uno o più paragrafi: uno alla volta, ognuno solo col suo testo. Se un paragrafo ha già carte, chiedo prima.
+async function generateBySections(d, $tab, go) {
+  const $st = () => document.getElementById('ai-status');
+  const ranges = (aiSecRanges && aiSecRanges.docId === d.id ? aiSecRanges.ranges : []).filter(r => aiPick.secs.has(r.key));
+  if (!ranges.length) { $st().textContent = 'Spunta almeno un paragrafo.'; return; }
+  const todo = ranges.filter(r => {
+    const n = db.cards.filter(c => c.docId === d.id && c.section === r.key).length;
+    return !n || confirm(`Il paragrafo ${r.num} ha già ${n} flashcard.\n\nOK = ne preparo altre (senza ripetere quelle che hai)\nAnnulla = salto questo paragrafo`);
+  });
+  if (!todo.length) { $st().textContent = 'Nessun paragrafo da fare.'; return; }
+  go.disabled = true;
+  const all = [];
+  try {
+    for (let i = 0; i < todo.length; i++) {
+      const r = todo[i], pre = todo.length > 1 ? `(${i + 1}/${todo.length}) ` : '';
+      const cards = await aiGenerateCards(d, r.from, r.to, s => { const el = $st(); if (el) el.textContent = pre + s; }, r);
+      all.push(...cards);
+    }
+    aiDraft = { docId: d.id, cards: all.map(c => ({ ...c, keep: true })) };
+    if ($st()) $st().textContent = `✓ ${all.length} flashcard proposte per ${todo.length === 1 ? 'il paragrafo ' + todo[0].num : todo.length + ' paragrafi'}. Togli la spunta a quelle che non vuoi, correggi se serve, poi aggiungile.`;
+    renderAiResults(d, $tab);
+  } catch (e) {
+    console.error(e);
+    if (all.length) { aiDraft = { docId: d.id, cards: all.map(c => ({ ...c, keep: true })) }; renderAiResults(d, $tab); }
+    if ($st()) $st().textContent = '✗ ' + aiErrorMessage(e) + (all.length ? ` (intanto ecco le ${all.length} già pronte)` : '');
+  }
+  go.disabled = false;
 }
 
 function renderAiResults(d, $tab) {
@@ -1215,6 +1288,7 @@ function renderAiResults(d, $tab) {
     const now = Date.now();
     chosen.forEach((c, i) => db.cards.push({
       id: uid(), docId: d.id, q: c.q.trim(), a: c.a.trim(), qImgs: [], aImgs: [], page: c.page || null, ai: true,
+      ...(c.section ? { section: c.section } : {}),
       created: todayStr(), createdAt: now + i, step: 0, due: todayStr(), history: []
     }));
     aiDraft = null;

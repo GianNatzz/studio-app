@@ -163,7 +163,9 @@ async function pageImageBlock(pdf, n) {
 }
 
 // Prepara il contenuto del documento (testo per pagina; immagine per le pagine scansionate).
-async function docContentForAI(d, from, to, onStatus) {
+// cut (facoltativo): { fromY, toY } per tenere solo un paragrafo: sulla prima pagina dal suo titolo in giù,
+// sull'ultima fino al titolo successivo (toY null = tutta la pagina). Valori 0..1 dall'alto della pagina.
+async function docContentForAI(d, from, to, onStatus, cut) {
   if (d.kind !== 'pdf') {
     let text = d.text || '';
     if (d.kind === 'word' && !text) text = htmlToText(await IDB.get('html:' + d.id) || '');
@@ -174,13 +176,21 @@ async function docContentForAI(d, from, to, onStatus) {
   let images = 0;
   for (let n = from; n <= to; n++) {
     onStatus && onStatus(`Preparo pagina ${n} di ${to}…`);
-    const tc = await (await pdf.getPage(n)).getTextContent();
-    let text = tc.items.map(i => i.str + (i.hasEOL ? '\n' : '')).join('').trim();
+    const page = await pdf.getPage(n);
+    const tc = await page.getTextContent();
+    const lo = cut && n === from ? cut.fromY - 0.004 : -1, hi = cut && n === to && cut.toY != null ? cut.toY - 0.002 : 2;
+    const inside = y => y >= lo && y < hi;
+    let items = tc.items;
+    if (lo > -1 || hi < 2) {
+      const vp = page.getViewport({ scale: 1 });
+      items = items.filter(i => !i.str.trim() ? true : inside(itemTopY(i, vp)));
+    }
+    let text = items.map(i => i.str + (i.hasEOL ? '\n' : '')).join('').trim();
     if (!text) {
       const words = await IDB.get(`ocr:${d.id}:${n}`);
-      if (words && words.length) text = words.map(w => w.t).join(' ');
+      if (words && words.length) text = words.filter(w => inside(w.y)).map(w => w.t).join(' ');
     }
-    const kws = d.highlights.filter(h => h.page === n && h.text).map(h => h.text);
+    const kws = d.highlights.filter(h => h.page === n && h.text && h.rects.some(r => inside(r.y))).map(h => h.text);
     const kwLine = kws.length ? `\n<parole_chiave_sottolineate>${kws.join(' | ')}</parole_chiave_sottolineate>` : '';
     if (text) {
       blocks.push({ type: 'text', text: `<pagina numero="${n}">\n${text}${kwLine}\n</pagina>` });
@@ -210,10 +220,13 @@ const CARDS_SCHEMA = {
   additionalProperties: false
 };
 
-async function aiGenerateCards(d, from, to, onStatus) {
-  const { blocks, images } = await docContentForAI(d, from, to, onStatus);
+// section (facoltativo): un paragrafo di pdfSectionRanges → solo il suo testo, dal titolo al paragrafo successivo.
+async function aiGenerateCards(d, from, to, onStatus, section) {
+  if (section) { from = section.from; to = section.to; }
+  const { blocks, images } = await docContentForAI(d, from, to, onStatus, section ? { fromY: section.fromY, toY: section.toY } : null);
   const style = styleExamples();
-  const existing = cardsOfDoc(d.id).filter(c => d.kind !== 'pdf' || !c.page || (c.page >= from && c.page <= to))
+  const existing = cardsOfDoc(d.id).filter(c => section ? c.section === section.key
+    : (d.kind !== 'pdf' || !c.page || (c.page >= from && c.page <= to)))
     .map(c => `- ${c.q}`).join('\n');
   const instructions =
     'Crea le flashcard per studiare questo materiale.\n\n' +
@@ -225,7 +238,8 @@ async function aiGenerateCards(d, from, to, onStatus) {
     '5. Scrivi in italiano. Per ogni carta indica in "page" il numero della pagina da cui viene' + (d.kind === 'pdf' ? '.' : ' (usa 0).') + '\n' +
     (existing ? '6. Lo studente ha già queste carte: non ripeterle.\n<carte_esistenti>\n' + existing + '\n</carte_esistenti>\n' : '') +
     (style ? `\n<stile_dello_studente>\n${style}\n</stile_dello_studente>\n` : '');
-  onStatus && onStatus(`Claude sta leggendo ${d.kind === 'pdf' ? `le pagine ${from}–${to}` : 'il documento'}${images ? ` (${images} scansionate)` : ''} e scrive le flashcard…`);
+  if (section) blocks.unshift({ type: 'text', text: `Questo è SOLO il paragrafo "${section.title}" (pagine ${from}–${to}): fai le flashcard solo di questo testo.` });
+  onStatus && onStatus(`Claude sta leggendo ${section ? `il paragrafo ${section.num}` : d.kind === 'pdf' ? `le pagine ${from}–${to}` : 'il documento'}${images ? ` (${images} scansionate)` : ''} e scrive le flashcard…`);
   const res = await aiJson({
     effort: 'high',
     system: 'Sei un tutor che prepara flashcard per uno studente universitario italiano che usa la ripetizione spaziata.',
@@ -233,7 +247,7 @@ async function aiGenerateCards(d, from, to, onStatus) {
     schema: CARDS_SCHEMA,
     onProgress: n => onStatus && onStatus(`Claude sta scrivendo le flashcard… (${Math.round(n / 1000)}k caratteri)`)
   });
-  return res.cards.filter(c => c.q.trim() && c.a.trim());
+  return res.cards.filter(c => c.q.trim() && c.a.trim()).map(c => (section ? { ...c, section: section.key } : c));
 }
 
 async function aiTestKey() {
