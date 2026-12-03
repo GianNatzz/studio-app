@@ -64,6 +64,15 @@ def load_token():
     return t
 
 
+def local_name():
+    """Nome del Mac nella rete di casa (es. MacBook-Air.local): non cambia, a differenza dell'IP."""
+    try:
+        n = subprocess.run(['scutil', '--get', 'LocalHostName'], capture_output=True, text=True, timeout=3).stdout.strip()
+        return n + '.local' if n else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def lan_ip():
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -264,8 +273,12 @@ def main():
     print('\n  Studio + ponte verso Claude (il tuo piano)')
     print(f'  Apri lo Studio:      http://localhost:{PORT}')
     if WIFI:
-        ip = lan_ip()
-        print(f'  Dal telefono (Wi-Fi): http://{ip or "<IP del Mac>"}:{PORT}')
+        ip, name = lan_ip(), local_name()
+        if name:
+            print(f'  Dal telefono (Wi-Fi): http://{name}:{PORT}   <- usa sempre questo: non cambia')
+            print(f'     (se non si apre:   http://{ip or "<IP del Mac>"}:{PORT})')
+        else:
+            print(f'  Dal telefono (Wi-Fi): http://{ip or "<IP del Mac>"}:{PORT}')
         print(f'  Codice del ponte:     {TOKEN}   (scrivilo una volta in ⚙︎ Impostazioni sul telefono)')
     print(f'  Claude Code:          {CLAUDE or "NON TROVATO: installalo (vedi PONTE.md)"}')
     print('  Per spegnere: chiudi questa finestra o premi Ctrl+C.\n')

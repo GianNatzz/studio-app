@@ -24,7 +24,9 @@ Lo Studio può usare Claude in due modi (scegli in ⚙︎ Impostazioni):
 
 ## Dal telefono (stessa Wi-Fi di casa)
 
-1. Sul Mac usa invece **Avvia Studio (Wi-Fi).command**: nella finestra vedi l'indirizzo per il telefono (es. `http://192.168.1.20:8000`) e il **codice del ponte**.
+1. Sul Mac usa invece **Avvia Studio (Wi-Fi).command**: nella finestra vedi l'indirizzo per il telefono e il **codice del ponte**.
+   Usa sempre l'indirizzo col nome del Mac (`http://MacBook-Air-di-Gianvito.local:8000`): l'IP numerico può cambiare, e a ogni indirizzo nuovo il telefono lo vede come un sito diverso (accesso e dati da rifare).
+   Su iPhone aggiungilo alla schermata Home (Condividi → Aggiungi alla schermata Home): così Safari non cancella i dati se non lo apri per un po'.
 2. Sul telefono apri quell'indirizzo, vai in ⚙︎ Impostazioni, scegli **Il mio piano**, scrivi il codice e premi **Salva codice** e poi **Prova il ponte**.
 
 Il codice è salvato sul Mac in `~/.studio-ponte-codice`. Per cambiarlo cancella quel file e riavvia il ponte.
