@@ -534,7 +534,8 @@ function fitToScreen(el) {
   fit();
   window.addEventListener('resize', fit);
 
-  let last = el.scrollTop, showing = true;
+  let last = el.scrollTop, showing = true, lockUntil = 0;
+  // Punto in cui il documento tocca il bordo in alto: uguale con e senza barra, così il passaggio non fa scatti.
   const docTop = () => el.getBoundingClientRect().top + window.scrollY - topH() - (document.body.classList.contains('focus-mode') ? 0 : 4);
   // Modalità studio: scorrendo giù, in alto resta solo il timer (come l'isola del MacBook); sul telefono sparisce anche la barra in basso.
   const setFocus = on => {
@@ -542,16 +543,26 @@ function fitToScreen(el) {
     document.body.classList.toggle('focus-mode', on);
     fit();
   };
+  // Dopo ogni cambio aspetto che lo scorrimento automatico finisca prima di decidere di nuovo (niente sfarfallio).
+  const go = on => {
+    showing = !on; lockUntil = Date.now() + 700;
+    setFocus(on);
+    window.scrollTo({ top: on ? docTop() : 0, behavior: 'smooth' });
+  };
   el.addEventListener('scroll', () => {
     const delta = el.scrollTop - last;
     last = el.scrollTop;
-    if (Math.abs(delta) < 3) return;
-    if (delta > 0 && showing) { showing = false; setFocus(true); window.scrollTo({ top: docTop(), behavior: 'smooth' }); }
-    else if (delta < 0 && !showing) { showing = true; setFocus(false); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    if (Math.abs(delta) < 3 || Date.now() < lockUntil) return;
+    if (delta > 0 && showing) go(true);
+    else if (delta < 0 && !showing) go(false);
   }, { passive: true });
-  // Se scorri la pagina direttamente (fuori dal documento), tengo il conto giusto.
+  // Se scorri la pagina direttamente (fuori dal documento), tengo il conto giusto (con un margine, per non cambiare a ogni pixel).
   const onWin = () => { if (!document.body.contains(el)) { window.removeEventListener('scroll', onWin); return; }
-    showing = window.scrollY < docTop() - 2; setFocus(!showing); };
+    if (Date.now() < lockUntil) return;
+    const t = docTop();
+    if (showing && window.scrollY >= t - 2) { showing = false; setFocus(true); }
+    else if (!showing && window.scrollY < t - 40) { showing = true; setFocus(false); }
+  };
   window.addEventListener('scroll', onWin, { passive: true });
 }
 // Testo e Word: ricordo a che punto eri arrivato.
