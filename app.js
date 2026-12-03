@@ -1129,7 +1129,7 @@ function aiPanelHtml(d) {
         </div>
         <p class="muted small" id="ai-status"></p>
         <div id="ai-results"></div>`
-      : `<p class="small">Per usare l'AI serve una chiave API di Anthropic. <a href="#/impostazioni">Aggiungila in ⚙︎ Impostazioni →</a></p>`}
+      : `<p class="small">Per usare l'AI collega Claude (il tuo piano tramite il ponte sul Mac, oppure una chiave API). <a href="#/impostazioni">Scegli in ⚙︎ Impostazioni →</a></p>`}
     </details>`;
 }
 
@@ -1205,7 +1205,7 @@ function renderAiResults(d, $tab) {
 
 /* ---------- Impostazioni ---------- */
 function viewSettings() {
-  const key = aiKey();
+  const key = aiKey(), mode = aiMode();
   $app.innerHTML = `
     <a href="#/" class="small">← Home</a>
     <h1>⚙︎ Impostazioni</h1>
@@ -1213,8 +1213,20 @@ function viewSettings() {
     ${typeof syncCardHtml === 'function' ? syncCardHtml() : ''}
     <div class="card">
       <h2 style="margin-top:0">Intelligenza artificiale (Claude)</h2>
-      <p class="small">Serve per <b>✨ Genera con AI</b> e per restringere il <b>ritaglio della risposta</b> alla parte che risponde alla domanda.
-        Ti serve una chiave API di Anthropic: la crei su <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> (serve un account con un po' di credito).</p>
+      <p class="small">Serve per <b>✨ Genera con AI</b>, il <b>ritaglio della risposta</b>, i <b>SUM</b> dei capitoli e la <b>chat</b>. Scegli come collegare Claude:</p>
+      <label class="inline"><input type="radio" name="ai-mode" value="ponte" ${mode === 'ponte' ? 'checked' : ''}> <b>Il mio piano</b> (ponte sul Mac, niente costi in più)</label><br>
+      <label class="inline"><input type="radio" name="ai-mode" value="api" ${mode === 'api' ? 'checked' : ''}> <b>Chiave API</b> (si paga a consumo)</label>
+      ${mode === 'ponte' ? `
+      <p class="small" style="margin-top:12px">Le richieste passano dal Mac, che le gira a Claude Code col tuo abbonamento. Sul Mac fai doppio clic su <b>Avvia Studio.command</b> (o <b>Avvia Studio (Wi-Fi).command</b> per usarlo anche dal telefono) e apri lo Studio da lì. Tutti i passi sono in <b>PONTE.md</b>.</p>
+      <p class="muted small">Funziona solo mentre il Mac è acceso col ponte avviato. Dal sito online (Netlify) il ponte non si raggiunge: apri lo Studio dall'indirizzo del Mac.</p>
+      ${ponteLocal() ? '' : `<label for="pc">Codice del ponte (lo trovi nella finestra del Terminale sul Mac)</label>
+      <input type="text" id="pc" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="es. 4f2a-9c1e-07bd" value="${esc(ponteCode())}">`}
+      <div class="row" style="margin-top:10px">
+        ${ponteLocal() ? '' : '<button class="primary" id="pc-save">Salva codice</button>'}
+        <button id="k-test">Prova il ponte</button>
+        <span class="muted small" id="k-status"></span>
+      </div>` : `
+      <p class="small" style="margin-top:12px">Ti serve una chiave API di Anthropic: la crei su <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> (serve un account con un po' di credito).</p>
       <p class="muted small">Costo indicativo: generare le flashcard di 10 pagine costa circa 10–20 centesimi; un ritaglio meno di 1 centesimo.
         La chiave resta salvata <b>solo in questo browser</b> e non finisce nei backup.</p>
       <label for="k">Chiave API</label>
@@ -1223,7 +1235,7 @@ function viewSettings() {
         <button class="primary" id="k-save">Salva chiave</button>
         ${key ? '<button id="k-test">Prova la connessione</button><button class="link danger" id="k-del">Rimuovi chiave</button>' : ''}
         <span class="muted small" id="k-status">${key ? '✓ Chiave salvata' : ''}</span>
-      </div>
+      </div>`}
     </div>
     <div class="card">
       <h2 style="margin-top:0">Il tuo stile di flashcard</h2>
@@ -1233,7 +1245,17 @@ function viewSettings() {
     </div>`;
   if (typeof wireSyncCard === 'function') wireSyncCard();
   const $ks = document.getElementById('k-status');
-  document.getElementById('k-save').onclick = () => {
+  document.querySelectorAll('input[name="ai-mode"]').forEach(r => r.onchange = () => {
+    try { localStorage.setItem(AI_MODE, r.value); } catch (e) { /* ok */ }
+    viewSettings();
+  });
+  const pcs = document.getElementById('pc-save');
+  if (pcs) pcs.onclick = () => {
+    try { localStorage.setItem(PONTE_CODE, document.getElementById('pc').value.trim().toLowerCase()); } catch (e) { $ks.textContent = '✗ ' + e.message; return; }
+    $ks.textContent = '✓ Codice salvato';
+  };
+  const ksave = document.getElementById('k-save');
+  if (ksave) ksave.onclick = () => {
     const v = document.getElementById('k').value.trim();
     if (!v) { $ks.textContent = 'Incolla prima la chiave'; return; }
     try { localStorage.setItem(AI_KEY, v); } catch (e) { $ks.textContent = '✗ ' + e.message; return; }
@@ -1536,7 +1558,7 @@ function mountChat(d) {
     log.innerHTML = msgs.length ? msgs.map(bubble).join('') : `<div class="chat-empty">
         <p>Chiedimi qualsiasi cosa su questo documento: una spiegazione, un esempio, la differenza tra due concetti, un collegamento tra capitoli.</p>
         <p class="muted small">Puoi anche selezionare una frase nel testo e toccare "💬 Chiedi a Claude".</p>
-        ${aiReady() ? '' : '<p class="small">Per usare la chat serve la chiave API: <a href="#/impostazioni">aggiungila in ⚙︎ Impostazioni</a>.</p>'}</div>`;
+        ${aiReady() ? '' : '<p class="small">Per usare la chat collega Claude: <a href="#/impostazioni">scegli in ⚙︎ Impostazioni</a>.</p>'}</div>`;
     scrollDown();
   }
   function setOpen(on, text) {

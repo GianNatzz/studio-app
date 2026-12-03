@@ -749,8 +749,8 @@ async function fillSum(d, starts, i, numPages, box, force) {
     return;
   }
   if (!aiReady()) {
-    box.innerHTML = head + `<div class="sum-body"><p>Il SUM lo prepara Claude leggendo il capitolo: serve la chiave API.</p>
-      <p><a href="#/impostazioni">Aggiungila in ⚙︎ Impostazioni</a></p></div>`;
+    box.innerHTML = head + `<div class="sum-body"><p>Il SUM lo prepara Claude leggendo il capitolo: prima collegalo (il tuo piano col ponte sul Mac, oppure una chiave API).</p>
+      <p><a href="#/impostazioni">Scegli in ⚙︎ Impostazioni</a></p></div>`;
     return;
   }
   const { from, to } = chapterRange(starts, i, numPages);

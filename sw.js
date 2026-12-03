@@ -36,6 +36,7 @@ self.addEventListener('fetch', e => {
   // Dati personali e AI: sempre da internet, mai in copia.
   if (url.hostname.endsWith('supabase.co') || url.hostname.endsWith('anthropic.com')) return;
 
+  if (url.origin === self.location.origin && url.pathname.startsWith('/ponte/')) return; // ponte: mai in copia
   if (url.origin === self.location.origin) {
     e.respondWith((async () => {
       const c = await caches.open(CACHE);

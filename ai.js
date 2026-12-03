@@ -9,7 +9,42 @@ const SDK_URL = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.9.0/+esm';
 
 function aiKey() { try { return localStorage.getItem(AI_KEY) || ''; } catch (e) { return ''; } }
 function aiStyleNotes() { try { return localStorage.getItem(AI_STYLE) || ''; } catch (e) { return ''; } }
-const aiReady = () => !!aiKey();
+/* Come l'app usa Claude:
+   'api'   = chiave API (si paga a consumo, funziona ovunque);
+   'ponte' = il tuo piano mensile, tramite il ponte sul Mac (ponte.py): funziona solo con lo Studio aperto da lì. */
+const AI_MODE = 'studio-ai-mode', PONTE_CODE = 'studio-ponte-codice';
+function aiMode() { try { return localStorage.getItem(AI_MODE) === 'ponte' ? 'ponte' : 'api'; } catch (e) { return 'api'; } }
+function ponteCode() { try { return localStorage.getItem(PONTE_CODE) || ''; } catch (e) { return ''; } }
+const ponteLocal = () => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+const aiReady = () => (aiMode() === 'ponte' ? (ponteLocal() || !!ponteCode()) : !!aiKey());
+
+class PonteError extends Error {}
+async function pontePost(body) {
+  let res;
+  try {
+    res = await fetch('/ponte/chiedi', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Ponte-Codice': ponteCode() },
+      body: JSON.stringify(body)
+    });
+  } catch (e) {
+    throw new PonteError('il ponte non risponde: sul Mac fai doppio clic su "Avvia Studio.command" e apri lo Studio da lì.');
+  }
+  if (res.status === 404 || res.status === 405 || res.status === 501) {
+    throw new PonteError('questo Studio non è aperto dal ponte: sul Mac fai doppio clic su "Avvia Studio.command" e usa l\'indirizzo che ti mostra.');
+  }
+  if (!res.ok) {
+    let msg = 'errore del ponte (' + res.status + ')';
+    try { msg = (await res.json()).error || msg; } catch (e) { /* ok */ }
+    throw new PonteError(msg);
+  }
+  return res;
+}
+// Con il ponte mando solo testo: le pagine scansionate devono essere già trasformate in testo (🔍).
+function blocksToText(content) {
+  return content.map(b => b.type === 'text' ? b.text
+    : '[Qui c\'era l\'immagine di una pagina scansionata: con il piano mensile non la posso leggere. Lo studente può trasformarla in testo con "🔍 Riconosci il testo".]').join('\n\n');
+}
 
 let sdkModule = null, aiClientCache = null, aiClientKey = null;
 async function aiClient() {
@@ -26,6 +61,7 @@ async function aiClient() {
 
 // Messaggi d'errore comprensibili.
 function aiErrorMessage(e) {
+  if (e instanceof PonteError) return e.message;
   const m = sdkModule || {};
   if (m.AuthenticationError && e instanceof m.AuthenticationError) return 'la chiave API non è valida. Controllala in ⚙︎ Impostazioni.';
   if (m.PermissionDeniedError && e instanceof m.PermissionDeniedError) return 'la chiave API non ha i permessi necessari.';
@@ -41,6 +77,13 @@ function aiErrorMessage(e) {
  * content: blocchi del messaggio (testo e immagini).
  */
 async function aiJson({ system, content, schema, effort = 'high', maxTokens = 64000, onProgress }) {
+  if (aiMode() === 'ponte') {
+    onProgress && onProgress(0);
+    const res = await (await pontePost({ system, prompt: blocksToText(content), schema, effort })).json();
+    if (res.json) return res.json;
+    const t = (res.text || '').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
+    try { return JSON.parse(t); } catch (e) { throw new Error('Claude non ha risposto nel formato giusto: riprova.'); }
+  }
   const client = await aiClient();
   const stream = client.beta.messages.stream({
     model: AI_MODEL,
@@ -192,6 +235,10 @@ async function aiGenerateCards(d, from, to, onStatus) {
 }
 
 async function aiTestKey() {
+  if (aiMode() === 'ponte') {
+    const res = await (await pontePost({ system: 'Rispondi in italiano.', prompt: 'Rispondi solo: ok', effort: 'low' })).json();
+    return /ok/i.test(res.text || '');
+  }
   const client = await aiClient();
   const msg = await client.messages.create({
     model: AI_MODEL, max_tokens: 1024,
@@ -288,7 +335,8 @@ async function chatDocText(d, onStatus) {
  * ctx: { page } pagina che lo studente sta guardando. onText: riceve la risposta man mano che arriva.
  */
 async function aiChat(d, history, ctx, onText, onStatus) {
-  const client = await aiClient();
+  const ponte = aiMode() === 'ponte';
+  const client = ponte ? null : await aiClient();
   const docText = await chatDocText(d, onStatus);
   const kws = d.highlights.filter(h => h.text && !h.zone)
     .sort((a, b) => (a.page || 0) - (b.page || 0) || (a.s || 0) - (b.s || 0))
@@ -311,6 +359,29 @@ async function aiChat(d, history, ctx, onText, onStatus) {
       : m.text
   }));
   onStatus && onStatus('Claude sta pensando…');
+  if (ponte) {
+    // Con il ponte: tutta la conversazione in un unico testo, la risposta arriva a pezzi (una riga JSON per pezzo).
+    const talk = recent.map((m, i) => `<${m.role === 'user' ? 'studente' : 'tutor'}>\n${messages[i].content}\n</${m.role === 'user' ? 'studente' : 'tutor'}>`).join('\n\n');
+    const res = await pontePost({ system: system[0].text, prompt: `${system[1].text}\n\n<conversazione>\n${talk}\n</conversazione>\n\nRispondi all'ultimo messaggio dello studente.`, effort: 'low', stream: true });
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    let buf = '', out = '', done = false;
+    for (;;) {
+      const { value, done: end } = await reader.read();
+      if (end) break;
+      buf += dec.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+        if (!line.trim()) continue;
+        const ev = JSON.parse(line);
+        if (ev.error) throw new PonteError(ev.error);
+        if (ev.t) { out += ev.t; onText(out); }
+        if (ev.done) { done = true; if (!out && ev.text) { out = ev.text; onText(out); } }
+      }
+    }
+    if (!done) throw new PonteError('il ponte si è interrotto prima della fine della risposta.');
+    return out;
+  }
   const stream = client.messages.stream({
     model: AI_MODEL, max_tokens: 4000, output_config: { effort: 'low' }, system, messages
   });

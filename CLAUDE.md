@@ -8,6 +8,8 @@ L'utente vuole lavorare **sul file originale**, non su una copia del testo: i PD
 
 Funzioni del lettore PDF già fatte: cerca parola (senza accenti) e vai a pagina; zoom (+/−, due dita sul telefono); riprende dal punto lasciato (`studio-pos-<docId>`); il documento scorre nel suo riquadro e la parte sopra si nasconde scorrendo giù; zone col dito tenendo premuto; parole chiave accanto a ogni paragrafo (`drawKeyNotes`: a lato su schermo ≥820px, 🔑 sul margine destro sul telefono; pulsante 🔑 per spegnerle). Paragrafi = righe del testo PDF con spazio più grande del solito (`pdfParagraphs`). La scheda "Parole chiave" è divisa per capitolo (righe "Cap. N"/"Capitolo N", `pdfChapters`), poi una sezione per paragrafo con la pagina. Barra in basso a schede sul telefono.
 
+Ponte (`ponte.py`, avvio con "Avvia Studio.command" / "(Wi-Fi)", istruzioni in `PONTE.md`): serve l'app su :8000 e gira le richieste AI (`POST /ponte/chiedi`) a Claude Code (`claude -p`, senza strumenti) così l'AI usa il piano mensile dell'utente invece della chiave API. In ⚙︎ Impostazioni: modalità `studio-ai-mode` = `ponte`|`api`; dal telefono serve il codice (`studio-ponte-codice`, sul Mac in `~/.studio-ponte-codice`). Il piano è personale: non condividerlo.
+
 ## Il metodo di studio dell'utente (l'app deve seguirlo)
 1. Incolla un testo (appunti, libro, dispensa) e lo legge.
 2. Sottolinea le parole chiave.
