@@ -256,6 +256,48 @@ async function aiGenerateCards(d, from, to, onStatus, part) {
   return res.cards.filter(c => c.q.trim() && c.a.trim()).map(c => ({ ...c, page: part && part.text != null ? (part.page || 0) : c.page, ...(part && part.range ? { range: part.range } : {}) }));
 }
 
+/* ---------- Riformula una sola flashcard ---------- */
+// Rilegge il pezzo da cui viene la carta (tratto "da qui a qui", la sua pagina, o il documento) e la riscrive.
+// wish = cosa vuole cambiare lo studente (facoltativo).
+async function aiReformulateCard(d, card, wish, onStatus) {
+  let blocks = [];
+  if (d.kind === 'pdf' && card.range && card.range.from && card.range.to) {
+    ({ blocks } = await docContentForAI(d, card.range.from.page, card.range.to.page, onStatus,
+      { fromY: Math.max(0, card.range.from.y - 0.012), toY: Math.min(1, card.range.to.y + 0.004) }));
+  } else if (d.kind === 'pdf' && card.page) {
+    ({ blocks } = await docContentForAI(d, card.page, card.page, onStatus));
+  } else if (d.kind !== 'pdf') {
+    ({ blocks } = await docContentForAI(d, 1, 1, onStatus));
+    blocks = blocks.map(b => b.type === 'text' && b.text.length > 120000 ? { ...b, text: b.text.slice(0, 120000) + '\n…' } : b);
+  }
+  const style = styleExamples(25);
+  const instructions =
+    'Lo studente non è soddisfatto di questa flashcard e vuole una versione riformulata.\n\n' +
+    `<flashcard_attuale>\nDOMANDA: ${card.q}\nRISPOSTA: ${card.a}\n</flashcard_attuale>\n\n` +
+    (wish && wish.trim() ? `<cosa_vuole_cambiare>\n${wish.trim()}\n</cosa_vuole_cambiare>\nSegui questa richiesta prima di tutto.\n\n` : 'Non ha detto cosa non va: rendila più chiara e più fedele al testo, con una formulazione diversa da quella attuale.\n\n') +
+    'Regole:\n' +
+    '1. Riscrivi UNA sola flashcard sullo stesso argomento. Non perdere informazioni della carta attuale (numeri, voci di elenco, esempi), a meno che lo studente chieda di toglierle.\n' +
+    '2. ' + (blocks.length ? 'Controlla sul testo qui sopra: le definizioni con le parole esatte del testo, niente informazioni che il testo non contiene.' : 'Non aggiungere informazioni nuove.') + '\n' +
+    '3. ' + (style ? 'Imita lo stile delle flashcard dello studente qui sotto (come formula le domande, quanto sono lunghe le risposte, = e → per comprimere, elenchi con esempi).' : 'Domanda breve e diretta, risposta compatta.') + '\n' +
+    '4. Scrivi in italiano.\n' +
+    (style ? `\n<stile_dello_studente>\n${style}\n</stile_dello_studente>\n` : '');
+  onStatus && onStatus('Claude sta riformulando la flashcard…');
+  const res = await aiJson({
+    effort: 'medium',
+    maxTokens: 8000,
+    system: 'Sei un tutor che prepara flashcard per uno studente universitario italiano che usa la ripetizione spaziata.',
+    content: [...blocks, { type: 'text', text: instructions }],
+    schema: {
+      type: 'object',
+      properties: { q: { type: 'string' }, a: { type: 'string' } },
+      required: ['q', 'a'],
+      additionalProperties: false
+    }
+  });
+  if (!res || !(res.q || '').trim() || !(res.a || '').trim()) throw new Error('Claude ha risposto vuoto: riprova.');
+  return { q: res.q.trim(), a: res.a.trim() };
+}
+
 async function aiTestKey() {
   if (aiMode() === 'ponte') {
     const res = await (await pontePost({ system: 'Rispondi in italiano.', prompt: 'Rispondi solo: ok', effort: 'low' })).json();

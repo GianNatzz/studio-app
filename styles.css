@@ -612,3 +612,13 @@ body.focus-mode .pomo-menu { right: auto; left: 50%; transform: translateX(-50%)
   .pdf-toolbar .seg button { padding: 5px 6px; font-size: 13px; }
   .pdf-toolbar .seg.zoom button, .pdf-toolbar #kw-t { min-width: 28px; padding: 5px 4px; }
 }
+
+/* Riformula una flashcard */
+.refo { margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--accent) 6%, transparent); display: flex; flex-direction: column; gap: 8px; }
+.refo .row { margin: 0; }
+.refo .refo-st:empty { display: none; }
+.refo .refo-st { margin: 0; }
+.refo-slot:empty { display: none; }
+.ai-card-foot { justify-content: space-between; align-items: center; margin: 0; }
+.ai-card-foot .fc-meta { margin: 0; }
+.ai-card-foot .link { margin-left: auto; }

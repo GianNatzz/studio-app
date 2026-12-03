@@ -963,8 +963,10 @@ function tabCards(d, $tab, editingId) {
             <div class="fc-meta">${cardStatus(c)}${c.page ? ` · p. ${c.page}` : ''}</div>
             <div class="row" style="margin-top:6px">
               <button class="link" data-edit="${c.id}">Modifica</button>
+              ${aiReady() ? `<button class="link" data-refo="${c.id}">✨ Riformula</button>` : ''}
               <button class="link danger" data-del="${c.id}">Elimina</button>
             </div>
+            <div class="refo-slot"></div>
           </div>`).join('') : `<div class="empty">Nessuna flashcard ancora. Scrivi la prima qui sopra.</div>`}
       </div>
     </div>`;
@@ -1025,6 +1027,17 @@ function tabCards(d, $tab, editingId) {
   $tab.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
     tabCards(d, $tab, b.dataset.edit);
     document.getElementById('card-form').scrollIntoView({ block: 'center' });
+  });
+  $tab.querySelectorAll('[data-refo]').forEach(b => b.onclick = () => {
+    const c = db.cards.find(x => x.id === b.dataset.refo);
+    if (!c) return;
+    openReformulate(d, b.closest('.card').querySelector('.refo-slot'), c, res => {
+      // Stessa carta (resta il punto del ripasso), testo nuovo. Scritta dall'AI: non conta più come esempio del tuo stile.
+      Object.assign(c, { q: res.q, a: res.a, ai: true });
+      save();
+      tabCards(d, $tab);
+      toast('Flashcard riformulata · ↶ per annullare');
+    });
   });
   $tab.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
     db.cards = db.cards.filter(c => c.id !== b.dataset.del);
@@ -1300,6 +1313,52 @@ function wireAiPanel(d, $tab) {
   };
 }
 
+// Riquadro "✨ Riformula" sotto una flashcard: chiedi cosa cambiare (facoltativo), vedi la proposta, poi tieni / riprova / lascia.
+function openReformulate(d, slot, card, onAccept) {
+  if (!slot) return;
+  if (slot.firstChild) { slot.innerHTML = ''; return; } // secondo tocco: chiude
+  let wish = '';
+  const ask = () => {
+    slot.innerHTML = `<div class="refo">
+        <input type="text" class="refo-wish" placeholder="Cosa cambiare? (facoltativo: più breve, domanda più precisa…)" value="${esc(wish)}" enterkeyhint="go">
+        <div class="row"><button type="button" class="primary refo-go">✨ Riformula</button><button type="button" class="link refo-x">Annulla</button></div>
+        <p class="muted small refo-st"></p>
+      </div>`;
+    const inp = slot.querySelector('.refo-wish');
+    slot.querySelector('.refo-x').onclick = () => { slot.innerHTML = ''; };
+    slot.querySelector('.refo-go').onclick = run;
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); run(); } };
+    if (!isTouch()) inp.focus();
+  };
+  const run = async () => {
+    wish = slot.querySelector('.refo-wish').value;
+    const st = slot.querySelector('.refo-st'), go = slot.querySelector('.refo-go');
+    go.disabled = true;
+    try {
+      const res = await aiReformulateCard(d, card, wish, t => { st.textContent = t; });
+      if (!document.body.contains(slot)) return;
+      slot.innerHTML = `<div class="refo">
+          <div class="muted small">Nuova versione:</div>
+          <div class="fc-q">${esc(res.q)}</div>
+          <div class="fc-a">${esc(res.a)}</div>
+          <div class="row" style="margin-top:8px">
+            <button type="button" class="primary refo-ok">✓ Tieni questa</button>
+            <button type="button" class="refo-again">↻ Riprova</button>
+            <button type="button" class="link refo-x">Lascia com'era</button>
+          </div>
+        </div>`;
+      slot.querySelector('.refo-ok').onclick = () => onAccept(res);
+      slot.querySelector('.refo-again').onclick = ask;
+      slot.querySelector('.refo-x').onclick = () => { slot.innerHTML = ''; };
+    } catch (e) {
+      if (!document.body.contains(slot)) return;
+      go.disabled = false;
+      st.textContent = '✗ ' + aiErrorMessage(e);
+    }
+  };
+  ask();
+}
+
 function renderAiResults(d, $tab) {
   const box = document.getElementById('ai-results');
   if (!box) return;
@@ -1312,7 +1371,8 @@ function renderAiResults(d, $tab) {
         <div class="grow">
           <textarea class="ai-q" data-q="${i}" rows="2">${esc(c.q)}</textarea>
           <textarea class="ai-a" data-a="${i}" rows="3">${esc(c.a)}</textarea>
-          ${c.page ? `<div class="fc-meta">p. ${c.page}</div>` : ''}
+          <div class="row ai-card-foot">${c.page ? `<span class="fc-meta">p. ${c.page}</span>` : ''}<button type="button" class="link" data-refod="${i}">✨ Riformula</button></div>
+          <div class="refo-slot"></div>
         </div>
       </div>`).join('')}
     <div class="row" style="margin-top:12px">
@@ -1325,6 +1385,13 @@ function renderAiResults(d, $tab) {
   });
   box.querySelectorAll('[data-q]').forEach(t => t.oninput = () => { aiDraft.cards[t.dataset.q].q = t.value; });
   box.querySelectorAll('[data-a]').forEach(t => t.oninput = () => { aiDraft.cards[t.dataset.a].a = t.value; });
+  box.querySelectorAll('[data-refod]').forEach(b => b.onclick = () => {
+    const i = +b.dataset.refod, c = aiDraft.cards[i];
+    openReformulate(d, b.closest('.grow').querySelector('.refo-slot'), c, res => {
+      Object.assign(c, { q: res.q, a: res.a, keep: true });
+      renderAiResults(d, $tab);
+    });
+  });
   document.getElementById('ai-discard').onclick = () => { aiDraft = null; renderAiResults(d, $tab); document.getElementById('ai-status').textContent = ''; };
   document.getElementById('ai-add').onclick = () => {
     const chosen = aiDraft.cards.filter(c => c.keep && c.q.trim() && c.a.trim());
