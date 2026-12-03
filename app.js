@@ -447,8 +447,9 @@ async function tabPdf(d, $tab, focusPage, focusId) {
   $tab.innerHTML = `
     <div class="pdf-toolbar">
       <div class="seg">
-        <button type="button" class="on" id="m-text" title="Seleziona parole o righe: vengono sottolineate subito. Tocca una sottolineatura per toglierla, oppure usa ↶ Annulla.">✏️ <span class="lbl-long">Sottolinea </span>testo</button>
-        <button type="button" id="m-zone" title="Trascina un riquadro su una zona (schemi, immagini, pagine scansionate). Torna su &quot;Sottolinea testo&quot; per toglierne una toccandola.">▭ <span class="lbl-long">Evidenzia </span>zona</button>
+        <button type="button" class="on" id="m-text" title="Seleziona parole o righe: vengono sottolineate subito. Tocca una sottolineatura per toglierla, oppure usa ↶ Annulla."><span class="m-ic">✏️</span> <span class="lbl-long">Sottolinea </span>testo</button>
+        <button type="button" id="m-zone" title="Trascina un riquadro su una zona (schemi, immagini, pagine scansionate). Torna su &quot;Sottolinea testo&quot; per toglierne una toccandola."><span class="m-ic">▭</span> <span class="lbl-long">Evidenzia </span>zona</button>
+        <button type="button" id="m-write" title="Tocca un punto del PDF e scrivi un appunto. Toccalo per modificarlo, trascinalo per spostarlo. Con &quot;Copri testo sotto&quot; puoi riscrivere una parte del PDF."><span class="m-ic">✍️</span> <span class="lbl-long">Scrivi </span>note</button>
       </div>
       <div class="seg zoom" title="Ingrandisci o rimpicciolisci il PDF">
         <button type="button" id="z-out" aria-label="Rimpicciolisci">−</button>
@@ -512,9 +513,14 @@ async function tabPdf(d, $tab, focusPage, focusId) {
   document.getElementById('z-out').onclick = () => setZ(viewer.zoom - 0.25);
   $zv.onclick = () => setZ(1);
   wirePdfFind(viewer);
-  $t.onclick = () => { viewer.setZoneMode(false); $t.classList.add('on'); $z.classList.remove('on');
+  const $w = document.getElementById('m-write');
+  const modeOn = b => [$t, $z, $w].forEach(x => x.classList.toggle('on', x === b));
+  $w.onclick = () => { viewer.setZoneMode(false); viewer.setWriteMode(true); modeOn($w);
+    $h.textContent = 'Tocca un punto del PDF e scrivi un appunto. Toccalo per modificarlo, trascinalo per spostarlo. Con "Copri testo sotto" puoi riscrivere una parte del PDF.';
+    toast('✍️ Tocca dove vuoi scrivere sul PDF'); };
+  $t.onclick = () => { viewer.setZoneMode(false); viewer.setWriteMode(false); modeOn($t);
     $h.textContent = 'Seleziona parole o righe: vengono sottolineate subito. Tocca una sottolineatura per toglierla, oppure usa ↶ Annulla.'; };
-  $z.onclick = () => { viewer.setZoneMode(true); $z.classList.add('on'); $t.classList.remove('on');
+  $z.onclick = () => { viewer.setZoneMode(true); modeOn($z);
     $h.textContent = 'Trascina un riquadro su una zona (schemi, immagini, pagine scansionate). Torna su "Sottolinea testo" per toglierne una toccandola.';
     if (isTouch()) toast('Tieni premuto un attimo, poi trascina per disegnare la zona'); };
 }
@@ -635,7 +641,7 @@ function hideHighlightBtn() { currentReading = null; }
    - telefono/tablet: quando la selezione resta ferma per un attimo (così puoi spostare le maniglie) */
 function selectionInReading() {
   if (!currentReading || !document.body.contains(currentReading.el)) return false;
-  if (currentReading.viewer && currentReading.viewer.zoneMode) return false;
+  if (currentReading.viewer && (currentReading.viewer.zoneMode || currentReading.viewer.writeMode)) return false;
   const sel = window.getSelection();
   return sel.rangeCount && !sel.isCollapsed && sel.toString().trim() &&
     currentReading.el.contains(sel.getRangeAt(0).commonAncestorContainer);

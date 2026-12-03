@@ -191,7 +191,9 @@ async function docContentForAI(d, from, to, onStatus, cut) {
       if (words && words.length) text = words.filter(w => inside(w.y)).map(w => w.t).join(' ');
     }
     const kws = d.highlights.filter(h => h.page === n && h.text && h.rects.some(r => inside(r.y))).map(h => h.text);
-    const kwLine = kws.length ? `\n<parole_chiave_sottolineate>${kws.join(' | ')}</parole_chiave_sottolineate>` : '';
+    const notes = (d.notes || []).filter(x => x.page === n && x.text && inside(x.y)).map(x => x.text.trim());
+    const kwLine = (kws.length ? `\n<parole_chiave_sottolineate>${kws.join(' | ')}</parole_chiave_sottolineate>` : '') +
+      (notes.length ? `\n<appunti_scritti_dallo_studente_sulla_pagina>\n${notes.join('\n---\n')}\n</appunti_scritti_dallo_studente_sulla_pagina>` : '');
     if (text) {
       blocks.push({ type: 'text', text: `<pagina numero="${n}">\n${text}${kwLine}\n</pagina>` });
     } else {
@@ -240,7 +242,7 @@ async function aiGenerateCards(d, from, to, onStatus, part) {
     'Regole importanti:\n' +
     '1. Le flashcard devono coprire TUTTE le informazioni del testo, senza dare nulla per scontato: definizioni, elenchi (ogni voce), classificazioni, cause ed effetti, dati, formule, esempi, eccezioni, relazioni tra concetti. Chi studia solo dalle carte deve poter sapere tutto ciò che c\'è nel testo.\n' +
     '2. Le definizioni usano le parole esatte del testo; il resto è scritto in modo compatto come fa lo studente. Non aggiungere informazioni che il testo non contiene e non perdere numeri, date, fonti ed esempi.\n' +
-    '3. Le parole chiave sottolineate dallo studente sono i punti a cui tiene di più: devono comparire tutte.\n' +
+    '3. Le parole chiave sottolineate dallo studente sono i punti a cui tiene di più: devono comparire tutte. Anche gli appunti che lo studente ha scritto sulla pagina fanno parte del materiale (se un appunto corregge il testo, vale l\'appunto).\n' +
     '4. ' + (style ? 'Imita lo stile delle flashcard scritte dallo studente qui sotto: come formula le domande, quanto sono lunghe le risposte, come tratta gli elenchi.' : 'Domande chiare e dirette, una informazione per carta (un elenco può stare in una sola carta).') + '\n' +
     '5. Scrivi in italiano. Per ogni carta indica in "page" il numero della pagina da cui viene' + (d.kind === 'pdf' && !(part && part.text != null) ? '.' : ' (usa 0).') + '\n' +
     (existing ? '6. Lo studente ha già queste carte: non ripeterle.\n<carte_esistenti>\n' + existing + '\n</carte_esistenti>\n' : '') +

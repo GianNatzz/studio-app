@@ -80,7 +80,9 @@ async function mountPdfViewer(d, $el, opts = {}) {
       else pages[keep - 1].scrollIntoView({ block: 'start' });
     },
     redraw(pageNum) { (pageNum ? [pages[pageNum - 1]] : pages).forEach(p => p && p.dataset.done && drawHighlights(d, p, opts.focusId)); },
-    setZoneMode(on) { viewer.zoneMode = on; $el.classList.toggle('zone-mode', on); },
+    setZoneMode(on) { viewer.zoneMode = on; $el.classList.toggle('zone-mode', on); if (on) viewer.setWriteMode(false); },
+    // Modalità "Scrivi": tocchi un punto della pagina e scrivi una nota.
+    setWriteMode(on) { viewer.writeMode = on; $el.classList.toggle('write-mode', on); if (on && viewer.zoneMode) { viewer.zoneMode = false; $el.classList.remove('zone-mode'); } },
     goToPage(n) {
       const p = pages[Math.max(1, Math.min(pages.length, n)) - 1];
       if (!p) return;
@@ -141,6 +143,7 @@ async function mountPdfViewer(d, $el, opts = {}) {
     }
   }), { root: scroller(), rootMargin: '1200px 0px' });
   pages.forEach(p => io.observe(p));
+  if (opts.editable) wireNotes(d, viewer);
   // SUM dei capitoli: cerco i titoli "Cap. N" in tutto il PDF (una volta sola), poi metto i pulsanti.
   if (opts.sum) {
     $el.classList.add('sum-on');
@@ -254,6 +257,7 @@ function drawHighlights(d, div, focusId) {
     }
   }
   drawKeyNotes(d, div);
+  drawNotes(d, div);
   if (div.closest('.sum-on')) drawChapterSums(d, div);
 }
 
@@ -470,7 +474,7 @@ function wirePage(d, div, draw, canvas, opts, viewer) {
   const n = Number(div.dataset.page);
   // Tocco su una sottolineatura (senza selezionare) = la tolgo.
   div.addEventListener('click', e => {
-    if (viewer.zoneMode || e.target.closest('.ocr-btn, .kw-layer, .sum-layer')) return;
+    if (viewer.zoneMode || viewer.writeMode || e.target.closest('.ocr-btn, .kw-layer, .sum-layer, .note-layer')) return;
     if (!window.getSelection().isCollapsed) return;
     const box = div.getBoundingClientRect();
     const h = hitHighlight(d, n, (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height);
@@ -919,4 +923,149 @@ function drawChapterSums(d, div) {
   wireSumLinks(d, layer, starts, numPages);
   layer.addEventListener('pointerdown', e => e.stopPropagation());
   layer.addEventListener('mousedown', e => e.stopPropagation());
+}
+
+/* ---------- Note scritte sul PDF ---------- */
+// d.notes = [{ id, page, x, y, w, size, text, cover }]: x, y, w in proporzione alla pagina (w = 0: larghezza automatica),
+// size = grandezza del testo (1 = normale), cover = copre il testo del PDF sotto (per correggerlo o riscriverlo).
+function drawNotes(d, div) {
+  const n = Number(div.dataset.page);
+  let layer = div.querySelector('.note-layer');
+  if (!layer) { layer = document.createElement('div'); layer.className = 'note-layer'; div.appendChild(layer); }
+  if (layer.querySelector('.note-edit')) return; // stai scrivendo: non ridisegno sotto le dita
+  layer.innerHTML = '';
+  for (const nt of (d.notes || []).filter(x => x.page === n)) {
+    const el = document.createElement('div');
+    el.className = 'pdf-note' + (nt.cover ? ' cover' : '');
+    el.dataset.id = nt.id;
+    el.textContent = nt.text;
+    Object.assign(el.style, { left: nt.x * 100 + '%', top: nt.y * 100 + '%', width: nt.w ? nt.w * 100 + '%' : '', maxWidth: nt.w ? '' : Math.max(25, (1 - nt.x) * 100 - 1) + '%' });
+    el.style.setProperty('--ns', nt.size || 1);
+    layer.appendChild(el);
+  }
+}
+
+function wireNotes(d, viewer) {
+  const $el = viewer.el;
+  const pageOf = t => t.closest && t.closest('.pdf-page');
+  const posIn = (div, e) => { const b = div.getBoundingClientRect(); return { x: (e.clientX - b.left) / b.width, y: (e.clientY - b.top) / b.height }; };
+  let drag = null, justDragged = false, downAt = null;
+  // Se tra pressione e rilascio il puntatore si è mosso, non è un tocco: niente nota nuova.
+  $el.addEventListener('pointerdown', e => { downAt = { x: e.clientX, y: e.clientY }; }, true);
+
+  // Tocco: su una nota la apro; in modalità Scrivi, su un punto vuoto ne creo una nuova.
+  $el.addEventListener('click', e => {
+    if (justDragged) { justDragged = false; return; }
+    if (e.target.closest('.note-edit')) return;
+    const div = pageOf(e.target);
+    if (!div || !div.dataset.done) return;
+    const noteEl = e.target.closest('.pdf-note');
+    if (noteEl) { e.stopPropagation(); openNoteEditor(d, div, (d.notes || []).find(x => x.id === noteEl.dataset.id)); return; }
+    if (!viewer.writeMode || e.target.closest('.ocr-btn, .kw-layer, .sum-layer, .note-layer *')) return;
+    if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > 8) return;
+    if (div.querySelector('.note-edit') || Date.now() - noteClosedAt < 500) return; // questo tocco serviva a chiudere la nota aperta
+    const p = posIn(div, e);
+    openNoteEditor(d, div, { id: uid(), page: Number(div.dataset.page), x: Math.max(0, Math.min(0.72, p.x)), y: Math.max(0, Math.min(0.97, p.y - 0.008)), w: 0, size: 1, text: '', cover: false }, true);
+  }, true);
+
+  // Trascinare una nota (in modalità Scrivi) la sposta.
+  $el.addEventListener('pointerdown', e => {
+    const noteEl = e.target.closest('.pdf-note');
+    if (!noteEl || !viewer.writeMode) return;
+    const div = pageOf(noteEl), nt = (d.notes || []).find(x => x.id === noteEl.dataset.id);
+    if (!div || !nt) return;
+    const p = posIn(div, e);
+    drag = { el: noteEl, div, nt, dx: p.x - nt.x, dy: p.y - nt.y, sx: e.clientX, sy: e.clientY, moved: false };
+    noteEl.setPointerCapture(e.pointerId);
+  });
+  $el.addEventListener('pointermove', e => {
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return;
+    drag.moved = true;
+    e.preventDefault();
+    const p = posIn(drag.div, e);
+    drag.nt.x = Math.max(0, Math.min(0.97, p.x - drag.dx));
+    drag.nt.y = Math.max(0, Math.min(0.98, p.y - drag.dy));
+    Object.assign(drag.el.style, { left: drag.nt.x * 100 + '%', top: drag.nt.y * 100 + '%' });
+  });
+  const endDrag = () => {
+    if (!drag) return;
+    if (drag.moved) { justDragged = true; setTimeout(() => { justDragged = false; }, 50); save(); }
+    drag = null;
+  };
+  $el.addEventListener('pointerup', endDrag);
+  $el.addEventListener('pointercancel', endDrag);
+}
+
+let noteClosedAt = 0;
+function openNoteEditor(d, div, nt, isNew) {
+  if (!nt) return;
+  document.querySelectorAll('.note-edit').forEach(x => x.closeNote && x.closeNote(true));
+  const layer = div.querySelector('.note-layer');
+  if (!layer) return;
+  const old = layer.querySelector(`.pdf-note[data-id="${nt.id}"]`);
+  if (old) old.remove();
+  const ed = document.createElement('div');
+  ed.className = 'note-edit' + (nt.cover ? ' cover' : '');
+  ed.style.setProperty('--ns', nt.size || 1);
+  Object.assign(ed.style, { left: nt.x * 100 + '%', top: nt.y * 100 + '%' });
+  ed.innerHTML = `
+    <textarea rows="2" placeholder="Scrivi il tuo appunto…">${esc(nt.text)}</textarea>
+    <div class="note-tools">
+      <label class="note-cover" title="Sfondo bianco: nasconde il testo del PDF sotto la nota (per correggerlo o riscriverlo)"><input type="checkbox" ${nt.cover ? 'checked' : ''}> Copri testo sotto</label>
+      <button type="button" data-a="smaller" aria-label="Testo più piccolo">A−</button>
+      <button type="button" data-a="bigger" aria-label="Testo più grande">A+</button>
+      <button type="button" data-a="del" aria-label="Elimina la nota" title="Elimina la nota">🗑</button>
+      <button type="button" class="primary" data-a="ok">Fatto</button>
+    </div>`;
+  layer.appendChild(ed);
+  const ta = ed.querySelector('textarea');
+  if (nt.w) ta.style.width = Math.max(140, nt.w * div.clientWidth) + 'px';
+  const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 2 + 'px'; };
+  // Resta dentro la pagina.
+  const fit = () => { const over = ed.offsetLeft + ed.offsetWidth - div.clientWidth; if (over > 0) ed.style.left = Math.max(0, ed.offsetLeft - over - 4) + 'px'; };
+  grow(); fit();
+  ta.addEventListener('input', grow);
+  ta.focus({ preventScroll: true });
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+
+  let closed = false;
+  const close = keep => {
+    if (closed) return;
+    closed = true;
+    noteClosedAt = Date.now();
+    document.removeEventListener('pointerdown', outside, true);
+    const text = ta.value.replace(/\s+$/, '');
+    d.notes = d.notes || [];
+    const i = d.notes.findIndex(x => x.id === nt.id);
+    if (keep && text.trim()) {
+      // Larghezza: se l'hai allargata o ristretta trascinando l'angolo, la ricordo.
+      const w = ta.style.width && ta.dataset.w0 !== ta.style.width ? Math.min(1, ta.offsetWidth / div.clientWidth) : nt.w;
+      const v = { ...nt, text, cover: ed.querySelector('.note-cover input').checked, size: Number(ed.style.getPropertyValue('--ns')) || 1, w: w || 0 };
+      if (i >= 0) d.notes[i] = v; else d.notes.push(v);
+    } else if (i >= 0 && (!keep || !text.trim())) d.notes.splice(i, 1);
+    ed.remove();
+    save();
+    drawNotes(d, div);
+  };
+  ta.dataset.w0 = ta.style.width;
+  ed.closeNote = close;
+  const outside = e => { if (!ed.contains(e.target)) close(true); };
+  setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
+  ed.addEventListener('click', e => e.stopPropagation());
+  ed.querySelector('.note-cover input').onchange = e => ed.classList.toggle('cover', e.target.checked);
+  ed.querySelector('.note-tools').addEventListener('click', e => {
+    const a = e.target.closest('[data-a]');
+    if (!a) return;
+    const sz = Number(ed.style.getPropertyValue('--ns')) || 1;
+    if (a.dataset.a === 'smaller') ed.style.setProperty('--ns', Math.max(0.6, Math.round((sz - 0.15) * 100) / 100));
+    if (a.dataset.a === 'bigger') ed.style.setProperty('--ns', Math.min(2.5, Math.round((sz + 0.15) * 100) / 100));
+    if (a.dataset.a === 'smaller' || a.dataset.a === 'bigger') { grow(); ta.focus({ preventScroll: true }); }
+    if (a.dataset.a === 'del') { ta.value = ''; close(false); if (!isNew) toast('Nota eliminata · ↶ per annullare'); }
+    if (a.dataset.a === 'ok') close(true);
+  });
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); if (isNew && !ta.value.trim()) close(false); else close(true); }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); close(true); }
+  });
 }
