@@ -449,3 +449,49 @@ a, button, .btn, .tabbar a { -webkit-tap-highlight-color: transparent; }
 }
 /* Titolo del capitolo in cima alla pagina: niente spazio sopra, il pulsante sta sulla stessa riga, a destra */
 .sum-anchor.at-top { margin-top: -2px; }
+
+/* ---------- Chat con Claude ---------- */
+.chat-fab {
+  position: fixed; right: max(20px, env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 25;
+  width: 56px; height: 56px; border-radius: 50%; padding: 0; font-size: 26px; line-height: 1;
+  background: var(--accent); color: #fff; border: none; box-shadow: 0 6px 20px rgba(0,0,0,.25);
+}
+.chat-panel {
+  position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 25;
+  width: 380px; height: min(560px, calc(100vh - 110px)); display: flex; flex-direction: column;
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 12px 36px rgba(0,0,0,.22);
+  overflow: hidden; animation: fadein .18s ease;
+}
+.chat-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px 10px 14px; border-bottom: 1px solid var(--line); }
+.chat-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.chat-log { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.chat-empty { color: var(--muted); font-size: 14.5px; }
+.chat-empty p { margin: 0 0 8px; }
+.chat-msg { max-width: 90%; padding: 8px 12px; border-radius: 12px; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.chat-msg.user { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+.chat-msg.assistant { align-self: flex-start; background: var(--bg); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.chat-msg.assistant p { margin: 0 0 6px; }
+.chat-msg.assistant p:last-child { margin-bottom: 0; }
+.chat-msg.assistant ul, .chat-msg.assistant ol { margin: 2px 0 6px; padding-left: 20px; }
+.chat-msg.pending { color: var(--muted); font-style: italic; }
+.chat-msg.error { align-self: stretch; color: var(--bad); font-size: 14px; background: none; padding: 0 4px; }
+.chat-form { display: flex; gap: 8px; align-items: flex-end; padding: 10px; border-top: 1px solid var(--line); }
+.chat-form textarea { min-height: 0; height: 42px; max-height: 140px; resize: none; padding: 10px 12px; line-height: 1.4; }
+.chat-form button { width: 42px; height: 42px; padding: 0; font-size: 18px; flex-shrink: 0; }
+.ask-sel {
+  position: fixed; z-index: 30; font-size: 14px; padding: 6px 12px; border-radius: 999px;
+  background: var(--text); color: var(--card); border: none; box-shadow: 0 6px 18px rgba(0,0,0,.25); animation: fadein .15s ease;
+}
+/* Schermo largo: con la chat aperta il documento (e le parole chiave a lato) si sposta a sinistra, così niente resta coperto */
+@media (min-width: 1100px) {
+  main.wide.chat-open { margin-left: auto; margin-right: 412px; }
+}
+/* Netlify gratis mette un riquadro in basso a destra: la chat sta un po' più su */
+.host-badge .chat-fab { bottom: calc(84px + env(safe-area-inset-bottom)); }
+.host-badge .chat-panel { bottom: calc(80px + env(safe-area-inset-bottom)); height: min(560px, calc(100vh - 170px)); }
+@media (max-width: 700px) {
+  .chat-fab { bottom: calc(76px + env(safe-area-inset-bottom)); right: 14px; width: 52px; height: 52px; font-size: 24px; }
+  .chat-panel { left: 8px; right: 8px; width: auto; bottom: calc(70px + env(safe-area-inset-bottom)); height: min(70vh, calc(100vh - 150px)); z-index: 40; }
+  .host-badge .chat-fab { bottom: calc(140px + env(safe-area-inset-bottom)); }
+  .host-badge .chat-panel { bottom: calc(134px + env(safe-area-inset-bottom)); height: min(62vh, calc(100vh - 210px)); }
+}

@@ -77,10 +77,12 @@ function undo() {
   restored.docs = restored.docs.map(r => {
     const cur = byId[r.id];
     if (!cur) return r;
-    const sums = cur.chapterSums; // i SUM già preparati non si annullano (costano una chiamata all'AI)
+    // I SUM già preparati e la chat con Claude non si annullano (costano chiamate all'AI).
+    const sums = cur.chapterSums, chat = cur.chat;
     Object.keys(cur).forEach(k => { if (!(k in r)) delete cur[k]; });
     Object.assign(cur, r);
     if (sums) cur.chapterSums = Object.assign({}, r.chapterSums, sums);
+    if (chat) cur.chat = chat;
     return cur;
   });
   db = Object.assign(emptyDb(), restored);
@@ -185,6 +187,8 @@ async function cleanOrphanFiles() {
 /* ---------- Router ---------- */
 function route() {
   hideHighlightBtn();
+  chatUi = null;
+  $app.classList.remove('chat-open');
   reviewKeys = null;
   closeModal();
   const [view, id, tab, extra, extra2] = location.hash.replace(/^#\/?/, '').split('/');
@@ -370,6 +374,7 @@ function viewDoc(id, tab, extra, extra2) {
       <a href="#/doc/${id}/modifica" class="${tab === 'modifica' ? 'active' : ''}">⚙︎</a></div>
     <div id="tab"></div>`;
   const $tab = document.getElementById('tab');
+  if (tab === 'testo' || !tab) mountChat(d);
   if (tab === 'parole') return tabKeywords(d, $tab);
   if (tab === 'flashcard') return tabCards(d, $tab);
   if (tab === 'modifica') return tabEdit(d, $tab);
@@ -599,6 +604,8 @@ function offsetIn(root, node, off) {
 }
 
 let currentReading = null;
+const CHAT_OPEN = 'studio-chat-open';
+let chatUi = null; // chat con Claude del documento aperto: { d, open(testo) }
 
 function hideHighlightBtn() { currentReading = null; }
 /* Sottolineatura automatica: appena finisci di selezionare, la selezione diventa sottolineatura.
@@ -645,6 +652,14 @@ function applyHighlight() {
   if (!currentReading) return;
   const s0 = window.getSelection();
   if (s0.rangeCount) snapToWords(s0.getRangeAt(0));
+  // Per "💬 Chiedi a Claude": la frase selezionata, dove si trova e a che pagina.
+  let ask = null;
+  if (s0.rangeCount) {
+    const r0 = s0.getRangeAt(0), rs = [...r0.getClientRects()];
+    const pg = (r0.startContainer.parentElement || r0.startContainer).closest && (r0.startContainer.parentElement || r0.startContainer).closest('.pdf-page');
+    if (rs.length) ask = { text: s0.toString(), rect: rs[rs.length - 1], page: pg ? Number(pg.dataset.page) : null };
+  }
+  setTimeout(() => ask && offerAsk(ask.text, ask.rect, ask.page), 0);
   if (currentReading.kind === 'pdf') {
     highlightPdfSelection(currentReading.viewer);
     currentReading.rerender();
@@ -1467,3 +1482,145 @@ document.getElementById('undo-btn').onclick = undo;
 route();
 updateUndo();
 cleanOrphanFiles();
+
+/* ---------- Chat con Claude mentre studi (pulsante 💬 in basso a destra) ---------- */
+
+// Markdown essenziale per le risposte: grassetto, elenchi, paragrafi.
+function mdLite(text) {
+  const lines = esc(text).split('\n');
+  let html = '', list = null;
+  const inline = s => s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>');
+  const close = () => { if (list) { html += `</${list}>`; list = null; } };
+  for (const l of lines) {
+    const ul = l.match(/^\s*[-•*]\s+(.*)/), ol = l.match(/^\s*\d+[.)]\s+(.*)/), hd = l.match(/^#{1,4}\s+(.*)/);
+    if (ul || ol) {
+      const t = ul ? 'ul' : 'ol';
+      if (list !== t) { close(); html += `<${t}>`; list = t; }
+      html += `<li>${inline((ul || ol)[1])}</li>`;
+    } else if (hd) { close(); html += `<p><b>${inline(hd[1])}</b></p>`; }
+    else if (l.trim()) { close(); html += `<p>${inline(l)}</p>`; }
+    else close();
+  }
+  close();
+  return html;
+}
+
+function mountChat(d) {
+  const wrap = document.createElement('div');
+  wrap.className = 'chat';
+  wrap.innerHTML = `
+    <button type="button" class="chat-fab" aria-label="Chiedi a Claude" title="Chiedi a Claude su questo documento">💬</button>
+    <section class="chat-panel hidden" aria-label="Chat con Claude">
+      <div class="chat-head">
+        <div><b>Chiedi a Claude</b><div class="muted small chat-sub">Conosce tutto "${esc(d.title)}"</div></div>
+        <div class="row" style="gap:2px">
+          <button type="button" class="link chat-clear" title="Cancella la conversazione">🗑</button>
+          <button type="button" class="link chat-close" aria-label="Chiudi la chat">✕</button>
+        </div>
+      </div>
+      <div class="chat-log" aria-live="polite"></div>
+      <form class="chat-form">
+        <textarea rows="1" placeholder="Fai una domanda…" enterkeyhint="send"></textarea>
+        <button class="primary" aria-label="Invia">↑</button>
+      </form>
+    </section>`;
+  $app.appendChild(wrap);
+  const fab = wrap.querySelector('.chat-fab'), panel = wrap.querySelector('.chat-panel');
+  const log = wrap.querySelector('.chat-log'), form = wrap.querySelector('.chat-form'), input = form.querySelector('textarea');
+  let busy = false;
+
+  const scrollDown = () => { log.scrollTop = log.scrollHeight; };
+  const bubble = m => `<div class="chat-msg ${m.role}">${m.role === 'assistant' ? mdLite(m.text) : esc(m.text).replace(/\n/g, '<br>')}</div>`;
+  function render() {
+    const msgs = d.chat || [];
+    log.innerHTML = msgs.length ? msgs.map(bubble).join('') : `<div class="chat-empty">
+        <p>Chiedimi qualsiasi cosa su questo documento: una spiegazione, un esempio, la differenza tra due concetti, un collegamento tra capitoli.</p>
+        <p class="muted small">Puoi anche selezionare una frase nel testo e toccare "💬 Chiedi a Claude".</p>
+        ${aiReady() ? '' : '<p class="small">Per usare la chat serve la chiave API: <a href="#/impostazioni">aggiungila in ⚙︎ Impostazioni</a>.</p>'}</div>`;
+    scrollDown();
+  }
+  function setOpen(on, text) {
+    panel.classList.toggle('hidden', !on);
+    fab.classList.toggle('hidden', on);
+    $app.classList.toggle('chat-open', on);
+    try { localStorage.setItem(CHAT_OPEN, on ? '1' : '0'); } catch (e) { /* ok */ }
+    if (on) {
+      render();
+      if (text != null) { input.value = text; autoGrow(); }
+      if (text != null || lastPointer === 'mouse') setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 30);
+    }
+    // Il PDF si allarga o si stringe: lo ridisegno nitido e lascio a posto le parole chiave.
+    if (currentReading && currentReading.rerender) setTimeout(() => currentReading && currentReading.rerender(), 60);
+  }
+  const autoGrow = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; };
+  input.addEventListener('input', autoGrow);
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+  });
+  fab.onclick = () => setOpen(true);
+  wrap.querySelector('.chat-close').onclick = () => setOpen(false);
+  wrap.querySelector('.chat-clear').onclick = () => {
+    if (!(d.chat || []).length || busy) return;
+    if (!confirm('Cancello la conversazione con Claude su questo documento?')) return;
+    d.chat = []; save({ undo: false }); render();
+  };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const q = input.value.trim();
+    if (!q || busy) return;
+    if (!aiReady()) { render(); return; }
+    busy = true;
+    d.chat = d.chat || [];
+    d.chat.push({ role: 'user', text: q, at: Date.now() });
+    save({ undo: false });
+    input.value = ''; autoGrow();
+    render();
+    log.insertAdjacentHTML('beforeend', '<div class="chat-msg assistant pending"><span class="chat-status">Claude sta pensando…</span></div>');
+    const out = log.lastElementChild;
+    scrollDown();
+    const page = currentReading && currentReading.viewer ? currentReading.viewer.currentPage() : null;
+    try {
+      const text = await aiChat(d, d.chat, { page }, t => { out.classList.remove('pending'); out.innerHTML = mdLite(t); scrollDown(); },
+        s => { const st = out.querySelector('.chat-status'); if (st) st.textContent = s; });
+      d.chat.push({ role: 'assistant', text, at: Date.now() });
+      save({ undo: false });
+    } catch (err) {
+      console.error(err);
+      // Tolgo la domanda senza risposta e la rimetto nel campo, così puoi riprovare.
+      d.chat.pop(); save({ undo: false });
+      if (wrap.isConnected) {
+        render();
+        input.value = q; autoGrow();
+        log.insertAdjacentHTML('beforeend', `<div class="chat-msg error">Non sono riuscito a rispondere: ${esc(aiErrorMessage(err))}</div>`);
+        scrollDown();
+      }
+    } finally { busy = false; }
+  };
+  chatUi = { d, open: text => setOpen(true, text) };
+  // Sul Mac la chat resta aperta se l'avevi lasciata aperta; sul telefono parte chiusa (coprirebbe il documento).
+  let wasOpen = false; try { wasOpen = localStorage.getItem(CHAT_OPEN) === '1' && matchMedia('(min-width: 701px)').matches; } catch (e) { /* ok */ }
+  setOpen(wasOpen);
+}
+
+/* "💬 Chiedi a Claude" accanto alla frase appena selezionata (che intanto diventa sottolineatura) */
+function offerAsk(text, rect, page) {
+  document.querySelectorAll('.ask-sel').forEach(b => b.remove());
+  text = text.replace(/\s+/g, ' ').trim();
+  if (!text || !chatUi || !document.body.contains($app.querySelector('.chat'))) return;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'ask-sel';
+  b.textContent = '💬 Chiedi a Claude';
+  const top = Math.min(window.innerHeight - 60, rect.bottom + 8), left = Math.max(8, Math.min(window.innerWidth - 180, rect.left));
+  Object.assign(b.style, { top: top + 'px', left: left + 'px' });
+  b.onmousedown = e => e.preventDefault();
+  b.onclick = () => {
+    b.remove();
+    const short = text.length > 600 ? text.slice(0, 600) + '…' : text;
+    chatUi.open(`Spiegami questa parte${page ? ` (pag. ${page})` : ''}: "${short}"`);
+  };
+  $app.appendChild(b);
+  const hide = e => { if (e.target !== b) { b.remove(); document.removeEventListener('pointerdown', hide, true); } };
+  setTimeout(() => document.addEventListener('pointerdown', hide, true), 0);
+  setTimeout(() => b.remove(), 8000);
+}

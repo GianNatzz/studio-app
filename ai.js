@@ -254,3 +254,69 @@ async function aiChapterSum(d, chapter, from, to, onStatus) {
   });
   return { ...res, from, to: last, at: Date.now() };
 }
+
+/* ---------- 4) Chat con Claude sul documento che stai studiando ---------- */
+// Il testo di tutto il documento lo preparo una volta sola; con la cache dell'API le domande dopo la prima costano molto meno.
+const chatDocCache = new Map();
+async function chatDocText(d, onStatus) {
+  if (chatDocCache.has(d.id)) return chatDocCache.get(d.id);
+  let text;
+  if (d.kind !== 'pdf') {
+    text = d.text || '';
+    if (d.kind === 'word' && !text) text = htmlToText(await IDB.get('html:' + d.id) || '');
+  } else {
+    const pdf = await getPdf(d.id);
+    const parts = [];
+    for (let n = 1; n <= pdf.numPages; n++) {
+      if (onStatus && n % 10 === 1) onStatus(`Leggo il documento… (pagina ${n} di ${pdf.numPages})`);
+      const tc = await (await pdf.getPage(n)).getTextContent();
+      let t = tc.items.map(i => i.str + (i.hasEOL ? '\n' : '')).join('').trim();
+      if (!t) {
+        const words = await IDB.get(`ocr:${d.id}:${n}`);
+        t = words && words.length ? words.map(w => w.t).join(' ') : '(pagina scansionata non ancora trasformata in testo: il contenuto non è disponibile)';
+      }
+      parts.push(`<pagina numero="${n}">\n${t}\n</pagina>`);
+    }
+    text = parts.join('\n');
+  }
+  chatDocCache.set(d.id, text);
+  return text;
+}
+
+/**
+ * Risponde a una domanda sul documento. history: [{ role: 'user'|'assistant', text }], l'ultima è la domanda.
+ * ctx: { page } pagina che lo studente sta guardando. onText: riceve la risposta man mano che arriva.
+ */
+async function aiChat(d, history, ctx, onText, onStatus) {
+  const client = await aiClient();
+  const docText = await chatDocText(d, onStatus);
+  const kws = d.highlights.filter(h => h.text && !h.zone)
+    .sort((a, b) => (a.page || 0) - (b.page || 0) || (a.s || 0) - (b.s || 0))
+    .map(h => (h.page ? `p.${h.page}: ` : '') + h.text).join(' | ');
+  const system = [
+    { type: 'text', text:
+      'Sei il tutor di uno studente universitario italiano mentre studia il documento qui sotto. ' +
+      'Rispondi in italiano, in modo chiaro e conciso (di solito poche frasi o un breve elenco), dando del tu. ' +
+      'Basati prima di tutto sul documento e indica le pagine ("pag. N") da cui prendi le informazioni. ' +
+      'Se la domanda va oltre il documento puoi usare le tue conoscenze, ma dillo esplicitamente ("Il testo non lo dice, ma…"). ' +
+      'Se lo studente ti chiede di spiegare una frase, spiegala con parole semplici e un esempio concreto. ' +
+      'Non inventare dati, numeri o citazioni che non ci sono.' },
+    { type: 'text', text: `<documento titolo="${d.title}">\n${docText}\n</documento>`, cache_control: { type: 'ephemeral' } }
+  ];
+  const recent = history.slice(-20);
+  const messages = recent.map((m, i) => ({
+    role: m.role,
+    content: i === recent.length - 1 && m.role === 'user'
+      ? `${ctx && ctx.page ? `[Sto guardando pagina ${ctx.page}.]\n` : ''}${kws ? `[Le mie parole chiave sottolineate: ${kws}]\n` : ''}\n${m.text}`
+      : m.text
+  }));
+  onStatus && onStatus('Claude sta pensando…');
+  const stream = client.messages.stream({
+    model: AI_MODEL, max_tokens: 4000, output_config: { effort: 'low' }, system, messages
+  });
+  let out = '';
+  stream.on('text', delta => { out += delta; onText(out); });
+  const msg = await stream.finalMessage();
+  if (msg.stop_reason === 'refusal') throw new Error('Claude non ha voluto rispondere a questa domanda.');
+  return out;
+}

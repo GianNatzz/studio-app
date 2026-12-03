@@ -351,8 +351,19 @@ function groupByPara(hs, paras) {
     if (!groups.has(key)) groups.set(key, { top: pi >= 0 ? paras[pi].top : r0.y, hs: [] });
     groups.get(key).hs.push(h);
   }
-  const pos = h => { const r = first(h); return r.y * 10 + r.x; };
-  return [...groups.values()].sort((a, b) => a.top - b.top).map(g => (g.hs.sort((a, b) => pos(a) - pos(b)), g));
+  return [...groups.values()].sort((a, b) => a.top - b.top).map(g => (g.hs.sort(readingOrder), g));
+}
+
+// Ordine di lettura: prima la riga, poi da sinistra a destra. Due parole sono sulla stessa riga se i loro centri
+// sono vicini in altezza (una parola in grassetto o più grande ha il bordo alto diverso, ma sta sulla stessa riga).
+function readingOrder(a, b) {
+  const first = h => h.rects.reduce((p, r) => (r.y + r.h / 2 < p.y + p.h / 2 ? r : p));
+  const ra = first(a), rb = first(b);
+  // Per le zone conta il bordo alto (sono riquadri alti), per il testo il centro della prima riga.
+  const lh = (h, r) => (h.zone ? 0.012 : Math.min(r.h, 0.04));
+  const ca = a.zone ? ra.y + 0.006 : ra.y + ra.h / 2, cb = b.zone ? rb.y + 0.006 : rb.y + rb.h / 2;
+  if (Math.abs(ca - cb) < Math.max(Math.min(lh(a, ra), lh(b, rb)) * 0.6, 0.004)) return ra.x - rb.x;
+  return ca - cb;
 }
 
 function drawKeyNotes(d, div) {
