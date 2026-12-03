@@ -521,20 +521,21 @@ async function tabPdf(d, $tab, focusPage, focusId) {
 // Scorri in giù → la parte sopra (titolo, schede, strumenti) sale e il documento si vede a tutto schermo.
 // Scorri in su → la parte sopra ricompare.
 function fitToScreen(el) {
-  const topH = () => document.querySelector('.topbar').getBoundingClientRect().height;
+  // In modalità studio la barra in alto non occupa spazio (resta solo l'isola del timer, sopra al documento).
+  const topH = () => (document.body.classList.contains('focus-mode') ? 0 : document.querySelector('.topbar').getBoundingClientRect().height);
   const fit = () => {
     if (!document.body.contains(el)) { window.removeEventListener('resize', fit); return; }
     const bar = document.querySelector('.tabbar');
     const barOn = bar && getComputedStyle(bar).display !== 'none' && !document.body.classList.contains('focus-mode');
     const bottom = barOn ? bar.getBoundingClientRect().top : window.innerHeight;
-    el.style.height = Math.max(260, bottom - topH() - 10) + 'px';
+    el.style.height = Math.max(260, bottom - topH() - (document.body.classList.contains('focus-mode') ? 0 : 10)) + 'px';
   };
   window.scrollTo(0, 0);
   fit();
   window.addEventListener('resize', fit);
 
   let last = el.scrollTop, showing = true;
-  const docTop = () => el.getBoundingClientRect().top + window.scrollY - topH() - 4;
+  const docTop = () => el.getBoundingClientRect().top + window.scrollY - topH() - (document.body.classList.contains('focus-mode') ? 0 : 4);
   // Modalità studio: scorrendo giù, in alto resta solo il timer (come l'isola del MacBook); sul telefono sparisce anche la barra in basso.
   const setFocus = on => {
     if (document.body.classList.contains('focus-mode') === on) return;

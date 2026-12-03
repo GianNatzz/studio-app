@@ -537,7 +537,8 @@ a, button, .btn, .tabbar a { -webkit-tap-highlight-color: transparent; }
 
 /* ---------- Modalità studio: scorrendo il documento resta solo il timer, al centro (come l'isola del MacBook) ---------- */
 .topbar > *, .topbar nav > * { transition: opacity .2s ease; }
-body.focus-mode .topbar { background: var(--bg); border-bottom-color: transparent; }
+body.focus-mode .topbar { position: fixed; left: 0; right: 0; top: 0; background: transparent; border-bottom-color: transparent; pointer-events: none; }
+body.focus-mode .pomo { pointer-events: auto; }
 body.focus-mode .topbar .brand,
 body.focus-mode .topbar nav > :not(.pomo) { opacity: 0; visibility: hidden; pointer-events: none; }
 body.focus-mode .pomo {
