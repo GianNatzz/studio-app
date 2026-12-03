@@ -34,6 +34,7 @@ PORT = int(os.environ.get('STUDIO_PORT') or 8000)
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 TOKEN_FILE = os.path.expanduser('~/.studio-ponte-codice')
 MODEL = 'claude-opus-5-5'
+MODELS = {'claude-opus-5-5', 'claude-sonnet-5-5'}  # quelli che lo Studio può chiedere
 MAX_BODY = 30 * 1024 * 1024
 TIMEOUT = 15 * 60
 WIFI = '--wifi' in sys.argv
@@ -89,9 +90,9 @@ TOKEN = load_token()
 WORKDIR = tempfile.mkdtemp(prefix='studio-ponte-')  # cartella vuota: Claude non vede i tuoi file
 
 
-def claude_cmd(system, effort, schema=None, stream=False):
+def claude_cmd(system, effort, schema=None, stream=False, model=None):
     cmd = [CLAUDE, '-p', '--tools', '', '--strict-mcp-config', '--no-session-persistence',
-           '--model', MODEL, '--effort', effort or 'medium', '--system-prompt', system]
+           '--model', model if model in MODELS else MODEL, '--effort', effort or 'medium', '--system-prompt', system]
     if schema:
         cmd += ['--json-schema', json.dumps(schema)]
     if stream:
@@ -196,7 +197,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         try:
             if body.get('stream'):
                 return self.ask_stream(system, prompt, body.get('effort'))
-            cmd = claude_cmd(system, body.get('effort'), body.get('schema'))
+            cmd = claude_cmd(system, body.get('effort'), body.get('schema'), model=body.get('model'))
             try:
                 p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=WORKDIR, env=claude_env(), timeout=TIMEOUT)
             except subprocess.TimeoutExpired:

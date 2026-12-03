@@ -5,6 +5,8 @@
 const AI_KEY = 'studio-api-key';
 const AI_STYLE = 'studio-style-examples';
 const AI_MODEL = 'claude-opus-5-5';
+// I SUM sono anteprime da leggere prima di studiare: Sonnet basta e costa la metà (e pesa meno sui limiti del piano).
+const SUM_MODEL = 'claude-sonnet-5-5';
 const SDK_URL = 'https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.9.0/+esm';
 
 function aiKey() { try { return localStorage.getItem(AI_KEY) || ''; } catch (e) { return ''; } }
@@ -76,17 +78,17 @@ function aiErrorMessage(e) {
  * Chiede a Claude una risposta in JSON che rispetta lo schema.
  * content: blocchi del messaggio (testo e immagini).
  */
-async function aiJson({ system, content, schema, effort = 'high', maxTokens = 64000, onProgress }) {
+async function aiJson({ system, content, schema, effort = 'high', maxTokens = 64000, onProgress, model = AI_MODEL }) {
   if (aiMode() === 'ponte') {
     onProgress && onProgress(0);
-    const res = await (await pontePost({ system, prompt: blocksToText(content), schema, effort })).json();
+    const res = await (await pontePost({ system, prompt: blocksToText(content), schema, effort, model })).json();
     if (res.json) return res.json;
     const t = (res.text || '').trim().replace(/^```(?:json)?\s*|\s*```$/g, '');
     try { return JSON.parse(t); } catch (e) { throw new Error('Claude non ha risposto nel formato giusto: riprova.'); }
   }
   const client = await aiClient();
   const stream = client.beta.messages.stream({
-    model: AI_MODEL,
+    model,
     max_tokens: maxTokens,
     // Se il modello rifiuta per un falso allarme dei filtri di sicurezza, l'API riprova su un altro modello.
     betas: ['server-side-fallback-2026-07-01'],
@@ -292,6 +294,7 @@ async function aiChapterSum(d, chapter, from, to, onStatus) {
     (last < to ? `\nNota: per lunghezza ti mando solo le prime ${SUM_MAX_PAGES} pagine del capitolo (che arriva a pagina ${to}).` : '');
   onStatus && onStatus(`Claude legge le pagine ${from}–${last}${images ? ` (${images} scansionate)` : ''} e prepara il SUM…`);
   const res = await aiJson({
+    model: SUM_MODEL,
     effort: 'medium',
     maxTokens: 16000,
     system: 'Sei un tutor che prepara uno studente universitario italiano allo studio di un capitolo, prima che lo legga.',

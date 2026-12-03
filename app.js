@@ -497,6 +497,8 @@ async function tabPdf(d, $tab, focusPage, focusId) {
   // Tocco fuori da un riquadro aperto = lo chiudo.
   $v.addEventListener('click', () => $v.querySelectorAll('.kw-note.open').forEach(x => x.classList.remove('open')));
   currentReading = { el: viewer.el, kind: 'pdf', doc: d, viewer, rerender: () => { updateTabCounts(d); if (kwSide()) viewer.redraw(); } };
+  // SUM dei capitoli: se mancano li preparo in sottofondo (appena caricato il PDF, o se l'altra volta mi ero fermato).
+  setTimeout(() => { if (document.body.contains($v)) autoSums(d); }, 1500);
   const $t = document.getElementById('m-text'), $z = document.getElementById('m-zone'), $h = document.getElementById('pdf-hint');
   // Zoom del PDF (utile soprattutto sul telefono); lo ricordo su questo dispositivo.
   const $zv = document.getElementById('z-val');

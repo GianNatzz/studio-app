@@ -782,15 +782,62 @@ async function fillSum(d, starts, i, numPages, box, force) {
     <p class="muted small">Ci vuole circa un minuto. Lo preparo una volta sola: poi resta salvato e lo trovi anche sul telefono.</p></div>`;
   const status = box.querySelector('.sum-status');
   try {
-    const s = await aiChapterSum(d, c.title, from, to, t => { status.textContent = t; });
-    d.chapterSums[key] = s;
-    save({ undo: false });
+    await sumJob(d, starts, i, numPages, t => { status.textContent = t; }, force);
     if (box.isConnected) fillSum(d, starts, i, numPages, box);
   } catch (e) {
     console.error(e);
     if (!box.isConnected) return;
     box.innerHTML = head + `<div class="sum-body"><p class="form-err">Non sono riuscito a preparare il SUM: ${esc(aiErrorMessage(e))}</p>
       <button type="button" class="sum-retry">Riprova</button></div>`;
+  }
+}
+
+// Prepara e salva il SUM del capitolo i. Se è già in preparazione (in sottofondo o da un'altra tendina) aspetto quello:
+// mai due richieste per lo stesso capitolo. Salvo sul documento attuale (la sincronizzazione può averlo sostituito nel frattempo).
+const sumJobs = new Map();
+function sumJob(d, starts, i, numPages, onStatus, force) {
+  const c = starts[i], key = d.id + '|' + sumKey(c);
+  if (sumJobs.has(key)) return sumJobs.get(key);
+  const { from, to } = chapterRange(starts, i, numPages);
+  const job = aiChapterSum(d, c.title, from, to, onStatus).then(s => {
+    const cur = db.docs.find(x => x.id === d.id) || d;
+    cur.chapterSums = cur.chapterSums || {};
+    if (cur.chapterSums[sumKey(c)] && !force) return cur.chapterSums[sumKey(c)];
+    cur.chapterSums[sumKey(c)] = s;
+    if (cur !== d) { d.chapterSums = d.chapterSums || {}; d.chapterSums[sumKey(c)] = s; }
+    save({ undo: false });
+    // I pulsanti di questo capitolo passano da ✨ a 📖 (SUM pronto).
+    document.querySelectorAll(`.sum-wrap[data-key="${CSS.escape(key)}"] .sum-link`).forEach(b => { b.textContent = '📖 Leggi il SUM'; });
+    return s;
+  }).finally(() => sumJobs.delete(key));
+  sumJobs.set(key, job);
+  return job;
+}
+
+// Appena carichi (o apri) un PDF preparo in sottofondo i SUM che mancano, uno alla volta.
+// Se qualcosa va storto (limite del piano, ponte spento, niente internet) mi fermo: riprendo la prossima volta che apri il PDF.
+const sumAutoRunning = new Set();
+async function autoSums(d) {
+  if (d.kind !== 'pdf' || !aiReady() || sumAutoRunning.has(d.id)) return;
+  sumAutoRunning.add(d.id);
+  try {
+    const starts = chapterStarts(await pdfChapters(d));
+    if (!starts.length) return;
+    const numPages = d.pages || (await getPdf(d.id)).numPages;
+    const missing = () => starts.filter(c => { const cur = db.docs.find(x => x.id === d.id); return cur && !(cur.chapterSums || {})[sumKey(c)]; });
+    if (!missing().length) return;
+    toast(`Preparo i SUM dei capitoli in sottofondo (${missing().length})…`);
+    for (let i = 0; i < starts.length; i++) {
+      const cur = db.docs.find(x => x.id === d.id);
+      if (!cur) return; // documento eliminato
+      if ((cur.chapterSums || {})[sumKey(starts[i])]) continue;
+      await sumJob(cur, starts, i, numPages);
+    }
+    toast('SUM di tutti i capitoli pronti 📖');
+  } catch (e) {
+    console.warn('SUM automatici fermati:', e);
+  } finally {
+    sumAutoRunning.delete(d.id);
   }
 }
 
@@ -819,7 +866,7 @@ function wireSumLinks(d, root, starts, numPages) {
   });
 }
 
-const sumLinkHtml = (i, d, c) => `<div class="sum-wrap" data-i="${i}">
+const sumLinkHtml = (i, d, c) => `<div class="sum-wrap" data-i="${i}" data-key="${esc(d.id + '|' + sumKey(c))}">
     <button type="button" class="sum-link" aria-expanded="false">${d.chapterSums && d.chapterSums[sumKey(c)] ? '📖' : '✨'} Leggi il SUM</button>
     <div class="sum-box" role="region" aria-label="SUM di ${esc(c.title)}"></div></div>`;
 
