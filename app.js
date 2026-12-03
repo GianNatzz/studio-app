@@ -1841,8 +1841,8 @@ function offerAsk(text, rect, page) {
   b.type = 'button';
   b.className = 'ask-sel';
   b.textContent = '💬 Chiedi a Claude';
-  const top = Math.min(window.innerHeight - 60, rect.bottom + 8), left = Math.max(8, Math.min(window.innerWidth - 180, rect.left));
-  Object.assign(b.style, { top: top + 'px', left: left + 'px' });
+  const left = Math.max(8, Math.min(window.innerWidth - 180, rect.left));
+  Object.assign(b.style, { top: '0px', left: left + 'px', visibility: 'hidden' });
   b.onmousedown = e => e.preventDefault();
   b.onclick = () => {
     b.remove();
@@ -1850,7 +1850,12 @@ function offerAsk(text, rect, page) {
     chatUi.open(`Spiegami questa parte${page ? ` (pag. ${page})` : ''}: "${short}"`);
   };
   $app.appendChild(b);
+  // Sopra la frase; sotto solo se sopra non c'è posto (sotto la barra in alto).
+  const bar = document.querySelector('.topbar'), barB = bar && !document.body.classList.contains('focus-mode') ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+  let top = rect.top - b.offsetHeight - 8;
+  if (top < barB + 6) top = Math.min(window.innerHeight - b.offsetHeight - 8, rect.bottom + 8);
+  Object.assign(b.style, { top: top + 'px', visibility: '' });
   const hide = e => { if (e.target !== b) { b.remove(); document.removeEventListener('pointerdown', hide, true); } };
   setTimeout(() => document.addEventListener('pointerdown', hide, true), 0);
-  setTimeout(() => b.remove(), 8000);
+  setTimeout(() => b.remove(), 2000);
 }
