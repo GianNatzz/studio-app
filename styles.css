@@ -534,3 +534,28 @@ a, button, .btn, .tabbar a { -webkit-tap-highlight-color: transparent; }
   .pomo-toggle { padding: 6px 11px; font-size: 14px; }
   .pomo-menu { position: fixed; top: calc(58px + env(safe-area-inset-top)); left: 8px; right: 8px; width: auto; }
 }
+
+/* ---------- Modalità studio: scorrendo il documento resta solo il timer, al centro (come l'isola del MacBook) ---------- */
+.topbar > *, .topbar nav > * { transition: opacity .2s ease; }
+body.focus-mode .topbar { background: var(--bg); border-bottom-color: transparent; }
+body.focus-mode .topbar .brand,
+body.focus-mode .topbar nav > :not(.pomo) { opacity: 0; visibility: hidden; pointer-events: none; }
+body.focus-mode .pomo {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  background: #16161d; border-color: var(--pomo); color: #fff; box-shadow: 0 4px 16px rgba(0,0,0,.25);
+  animation: island .25s ease;
+}
+body.focus-mode .pomo button { color: #fff; }
+body.focus-mode .pomo .pomo-toggle { color: #fff !important; border-left-color: rgba(255,255,255,.18) !important; }
+body.focus-mode .pomo:not(.running) .pomo-time { color: rgba(255,255,255,.7); }
+body.focus-mode .pomo.running { background: #16161d; }
+body.focus-mode .pomo-main:hover, body.focus-mode .pomo-toggle:hover { background: rgba(255,255,255,.1); }
+body.focus-mode .pomo-menu { right: auto; left: 50%; transform: translateX(-50%); color: var(--text); }
+@keyframes island { from { opacity: 0; transform: translate(-50%, -50%) scale(.85); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+@media (prefers-reduced-motion: reduce) { body.focus-mode .pomo { animation: none; } }
+@media (max-width: 700px) {
+  .tabbar { transition: transform .2s ease; }
+  body.focus-mode .tabbar { transform: translateY(100%); pointer-events: none; }
+  body.focus-mode .chat-fab { bottom: calc(14px + env(safe-area-inset-bottom)); }
+  body.focus-mode .pomo-menu { left: 8px; transform: none; }
+}

@@ -189,6 +189,7 @@ function route() {
   hideHighlightBtn();
   chatUi = null;
   $app.classList.remove('chat-open');
+  document.body.classList.remove('focus-mode');
   reviewKeys = null;
   closeModal();
   const [view, id, tab, extra, extra2] = location.hash.replace(/^#\/?/, '').split('/');
@@ -524,7 +525,8 @@ function fitToScreen(el) {
   const fit = () => {
     if (!document.body.contains(el)) { window.removeEventListener('resize', fit); return; }
     const bar = document.querySelector('.tabbar');
-    const bottom = bar && getComputedStyle(bar).display !== 'none' ? bar.getBoundingClientRect().top : window.innerHeight;
+    const barOn = bar && getComputedStyle(bar).display !== 'none' && !document.body.classList.contains('focus-mode');
+    const bottom = barOn ? bar.getBoundingClientRect().top : window.innerHeight;
     el.style.height = Math.max(260, bottom - topH() - 10) + 'px';
   };
   window.scrollTo(0, 0);
@@ -533,16 +535,22 @@ function fitToScreen(el) {
 
   let last = el.scrollTop, showing = true;
   const docTop = () => el.getBoundingClientRect().top + window.scrollY - topH() - 4;
+  // Modalità studio: scorrendo giù, in alto resta solo il timer (come l'isola del MacBook); sul telefono sparisce anche la barra in basso.
+  const setFocus = on => {
+    if (document.body.classList.contains('focus-mode') === on) return;
+    document.body.classList.toggle('focus-mode', on);
+    fit();
+  };
   el.addEventListener('scroll', () => {
     const delta = el.scrollTop - last;
     last = el.scrollTop;
     if (Math.abs(delta) < 3) return;
-    if (delta > 0 && showing) { showing = false; window.scrollTo({ top: docTop(), behavior: 'smooth' }); }
-    else if (delta < 0 && !showing) { showing = true; window.scrollTo({ top: 0, behavior: 'smooth' }); }
+    if (delta > 0 && showing) { showing = false; setFocus(true); window.scrollTo({ top: docTop(), behavior: 'smooth' }); }
+    else if (delta < 0 && !showing) { showing = true; setFocus(false); window.scrollTo({ top: 0, behavior: 'smooth' }); }
   }, { passive: true });
   // Se scorri la pagina direttamente (fuori dal documento), tengo il conto giusto.
   const onWin = () => { if (!document.body.contains(el)) { window.removeEventListener('scroll', onWin); return; }
-    showing = window.scrollY < docTop() - 2; };
+    showing = window.scrollY < docTop() - 2; setFocus(!showing); };
   window.addEventListener('scroll', onWin, { passive: true });
 }
 // Testo e Word: ricordo a che punto eri arrivato.
