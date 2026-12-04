@@ -650,7 +650,7 @@ function offsetIn(root, node, off) {
 }
 
 let currentReading = null;
-const CHAT_OPEN = 'studio-chat-open';
+const CHAT_OPEN = 'studio-chat-open', CHAT_GEOM = 'studio-chat-geom'; // geom = posizione e misura della chat
 let chatUi = null; // chat con Claude del documento aperto: { d, open(testo) }
 
 function hideHighlightBtn() { currentReading = null; }
@@ -1913,9 +1913,12 @@ function mountChat(d) {
         <div><b>Chiedi a Claude</b><div class="muted small chat-sub">Conosce tutto "${esc(d.title)}"</div></div>
         <div class="row" style="gap:2px">
           <button type="button" class="link chat-clear" title="Cancella la conversazione">🗑</button>
+          <button type="button" class="link chat-max-btn" aria-label="Ingrandisci la chat" title="Ingrandisci (o doppio clic sulla barra)">⤢</button>
           <button type="button" class="link chat-close" aria-label="Chiudi la chat">✕</button>
         </div>
       </div>
+      <span class="chat-grip nw" aria-hidden="true"></span><span class="chat-grip ne" aria-hidden="true"></span>
+      <span class="chat-grip sw" aria-hidden="true"></span><span class="chat-grip se" aria-hidden="true"></span>
       <div class="chat-log" aria-live="polite"></div>
       <form class="chat-form">
         <textarea rows="1" placeholder="Fai una domanda…" enterkeyhint="send"></textarea>
@@ -1925,7 +1928,7 @@ function mountChat(d) {
   $app.appendChild(wrap);
   const fab = wrap.querySelector('.chat-fab'), panel = wrap.querySelector('.chat-panel');
   const log = wrap.querySelector('.chat-log'), form = wrap.querySelector('.chat-form'), input = form.querySelector('textarea');
-  let busy = false;
+  let busy = false, frameApply = null;
 
   const scrollDown = () => { log.scrollTop = log.scrollHeight; };
   const bubble = m => `<div class="chat-msg ${m.role}">${m.role === 'assistant' ? mdLite(m.text) : esc(m.text).replace(/\n/g, '<br>')}</div>`;
@@ -1942,6 +1945,7 @@ function mountChat(d) {
     fab.classList.toggle('hidden', on);
     try { localStorage.setItem(CHAT_OPEN, on ? '1' : '0'); } catch (e) { /* ok */ }
     if (on) {
+      if (frameApply) frameApply();
       render();
       if (text != null) { input.value = text; autoGrow(); }
       if (text != null || lastPointer === 'mouse') setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 30);
@@ -1993,10 +1997,98 @@ function mountChat(d) {
       }
     } finally { busy = false; }
   };
+  frameApply = wireChatFrame(panel, scrollDown);
   chatUi = { d, open: text => setOpen(true, text) };
   // Sul Mac la chat resta aperta se l'avevi lasciata aperta; sul telefono parte chiusa (coprirebbe il documento).
   let wasOpen = false; try { wasOpen = localStorage.getItem(CHAT_OPEN) === '1' && matchMedia('(min-width: 701px)').matches; } catch (e) { /* ok */ }
   setOpen(wasOpen);
+}
+
+/* Chat spostabile e ridimensionabile: si trascina dalla barra in alto, si allarga dagli angoli,
+   ⤢ (o doppio clic sulla barra) la mette quasi a tutto schermo. Posizione e misura restano
+   su questo dispositivo, separate per schermo stretto (telefono) e largo (Mac). */
+function wireChatFrame(panel, scrollDown) {
+  const head = panel.querySelector('.chat-head'), maxBtn = panel.querySelector('.chat-max-btn');
+  const narrow = () => matchMedia('(max-width: 700px)').matches;
+  const slot = () => (narrow() ? 'm' : 'd');
+  const readAll = () => { try { return JSON.parse(localStorage.getItem(CHAT_GEOM)) || {}; } catch (e) { return {}; } };
+  const get = () => readAll()[slot()] || {};
+  const put = g => { const all = readAll(); all[slot()] = g; try { localStorage.setItem(CHAT_GEOM, JSON.stringify(all)); } catch (e) { /* ok */ } };
+  const minW = () => (narrow() ? 220 : 280), minH = () => 220, M = 6;
+  function fit(r) {
+    const W = innerWidth, H = innerHeight;
+    const w = Math.max(Math.min(r.w, W - 2 * M), Math.min(minW(), W - 2 * M));
+    const h = Math.max(Math.min(r.h, H - 2 * M), Math.min(minH(), H - 2 * M));
+    return { x: Math.min(Math.max(r.x, M), W - w - M), y: Math.min(Math.max(r.y, M), H - h - M), w, h };
+  }
+  function place(r) {
+    Object.assign(panel.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px', right: 'auto', bottom: 'auto' });
+  }
+  function apply() {
+    const g = get();
+    panel.classList.toggle('chat-max', !!g.max);
+    maxBtn.textContent = g.max ? '⤡' : '⤢';
+    maxBtn.setAttribute('aria-label', g.max ? 'Riduci la chat' : 'Ingrandisci la chat');
+    maxBtn.title = g.max ? 'Riduci (o doppio clic sulla barra)' : 'Ingrandisci (o doppio clic sulla barra)';
+    if (g.max || !g.w) { panel.removeAttribute('style'); return; }
+    const r = fit(g); place(r);
+  }
+  const rect = () => { const b = panel.getBoundingClientRect(); return { x: b.left, y: b.top, w: b.width, h: b.height }; };
+  function toggleMax() { const g = get(); put({ ...g, max: !g.max }); apply(); scrollDown(); }
+  maxBtn.onclick = toggleMax;
+  head.addEventListener('dblclick', e => { if (!e.target.closest('button')) toggleMax(); });
+
+  // Trascinare (barra in alto) o ridimensionare (angoli): stesso meccanismo col dito e col mouse.
+  function startGesture(e, kind) {
+    if (e.button > 0 || get().max) return;
+    e.preventDefault();
+    const start = rect(), sx = e.clientX, sy = e.clientY;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    panel.classList.add('chat-moving');
+    let last = start;
+    const move = ev => {
+      const dx = ev.clientX - sx, dy = ev.clientY - sy;
+      let r = { ...start };
+      if (kind === 'move') { r.x += dx; r.y += dy; r = fit(r); }
+      else {
+        if (kind.includes('e')) r.w = start.w + dx;
+        if (kind.includes('s')) r.h = start.h + dy;
+        if (kind.includes('w')) { r.w = start.w - dx; }
+        if (kind.includes('n')) { r.h = start.h - dy; }
+        r.w = Math.max(minW(), Math.min(r.w, innerWidth - 2 * M));
+        r.h = Math.max(minH(), Math.min(r.h, innerHeight - 2 * M));
+        if (kind.includes('w')) r.x = start.x + start.w - r.w;
+        if (kind.includes('n')) r.y = start.y + start.h - r.h;
+        // Non oltre i bordi dello schermo
+        if (r.x < M) { r.w -= M - r.x; r.x = M; }
+        if (r.y < M) { r.h -= M - r.y; r.y = M; }
+        if (r.x + r.w > innerWidth - M) r.w = innerWidth - M - r.x;
+        if (r.y + r.h > innerHeight - M) r.h = innerHeight - M - r.y;
+      }
+      last = r; place(r);
+    };
+    const end = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', end);
+      el.removeEventListener('pointercancel', end);
+      panel.classList.remove('chat-moving');
+      if (last !== start) { put({ ...last, max: false }); scrollDown(); }
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+  head.addEventListener('pointerdown', e => { if (!e.target.closest('button')) startGesture(e, 'move'); });
+  panel.querySelectorAll('.chat-grip').forEach(g => {
+    const kind = [...g.classList].find(c => c.length === 2);
+    g.addEventListener('pointerdown', e => startGesture(e, kind));
+  });
+  let rt = null;
+  const onResize = () => { clearTimeout(rt); rt = setTimeout(() => { if (panel.isConnected) apply(); else removeEventListener('resize', onResize); }, 80); };
+  addEventListener('resize', onResize);
+  apply();
+  return apply;
 }
 
 /* "💬 Chiedi a Claude" accanto alla frase appena selezionata (che intanto diventa sottolineatura) */

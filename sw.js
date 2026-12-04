@@ -3,7 +3,7 @@
    - File dell'app: prima provo internet (così ricevi subito gli aggiornamenti), se manca uso la copia.
    - Librerie (pdf.js, riconoscimento testo, ecc.): uso la copia, che non cambia mai. */
 
-const CACHE = 'studio-v6';
+const CACHE = 'studio-v7';
 const APP = ['./', 'index.html', 'styles.css', 'files.js', 'pdfview.js', 'stile.js', 'ai.js', 'app.js', 'sync.js', 'timer.js', 'theme.js', 'notes.js',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const LIBS = [

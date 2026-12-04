@@ -490,6 +490,35 @@ a, button, .btn, .tabbar a { -webkit-tap-highlight-color: transparent; }
   position: fixed; z-index: 30; font-size: 14px; padding: 6px 12px; border-radius: 999px;
   background: var(--text); color: var(--card); border: none; box-shadow: 0 6px 18px rgba(0,0,0,.25); animation: fadein .15s ease;
 }
+/* Chat spostabile: barra in alto = maniglia, angoli = ridimensiona, ⤢ = quasi tutto schermo */
+.chat-head { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.chat-head button { cursor: pointer; }
+.chat-moving, .chat-moving * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+.chat-max-btn { font-size: 16px; }
+.chat-grip { position: absolute; width: 18px; height: 18px; z-index: 2; touch-action: none; }
+.chat-grip.nw { left: 0; top: 0; cursor: nwse-resize; }
+.chat-grip.ne { right: 0; top: 0; cursor: nesw-resize; }
+.chat-grip.sw { left: 0; bottom: 0; cursor: nesw-resize; }
+.chat-grip.se { right: 0; bottom: 0; cursor: nwse-resize; }
+/* Due segnetti visibili negli angoli in alto a sinistra e in basso a destra */
+.chat-grip.nw::after, .chat-grip.se::after { content: ''; position: absolute; width: 8px; height: 8px; opacity: .45; }
+.chat-grip.nw::after { left: 4px; top: 4px; border-left: 2px solid var(--muted); border-top: 2px solid var(--muted); border-top-left-radius: 4px; }
+.chat-grip.se::after { right: 4px; bottom: 4px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); border-bottom-right-radius: 4px; }
+.chat-panel.chat-max .chat-grip, .chat-panel.chat-max .chat-head { cursor: default; }
+.chat-panel.chat-max .chat-grip::after { display: none; }
+.chat .chat-panel.chat-max {
+  left: max(16px, env(safe-area-inset-left)); right: max(16px, env(safe-area-inset-right)); top: 16px; bottom: calc(16px + env(safe-area-inset-bottom));
+  width: auto; height: auto; max-width: 980px; margin-left: auto; z-index: 45;
+}
+.chat-panel.chat-max .chat-sub { max-width: none; }
+.chat-panel.chat-max .chat-msg { font-size: 15px; max-width: 85%; }
+@media (max-width: 700px) {
+  .chat-grip { width: 24px; height: 24px; }
+  .chat-head .link { font-size: 18px; padding: 4px 7px; }
+  .chat .chat-panel.chat-max { left: 0; right: 0; top: 0; bottom: 0; border-radius: 0; border: none; max-width: none;
+    padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); z-index: 60; }
+}
+
 /* Netlify gratis mette un riquadro in basso a destra: la chat sta un po' più su */
 .host-badge .chat-fab { bottom: calc(84px + env(safe-area-inset-bottom)); }
 .host-badge .chat-panel { bottom: calc(80px + env(safe-area-inset-bottom)); height: min(420px, calc(100vh - 170px)); }
