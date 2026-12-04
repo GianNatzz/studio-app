@@ -156,7 +156,7 @@ const doc = id => db.docs.find(d => d.id === id);
 const docsOf = subjectId => db.docs.filter(d => d.subjectId === subjectId);
 const cardsOfDoc = docId => db.cards.filter(c => c.docId === docId);
 const isDue = c => c.due && c.due <= todayStr();
-const KIND_ICON = { pdf: '📕', word: '📘', text: '📝' };
+const KIND_ICON = { pdf: '📕', word: '📘', text: '📝', note: '🗒️' };
 function dueCards(filter) {
   return db.cards.filter(c => isDue(c) && (!filter || filter(c)))
     .sort((a, b) => a.due.localeCompare(b.due) || a.created.localeCompare(b.created));
@@ -257,9 +257,14 @@ function viewSubject(id) {
     ${docs.length ? `<ul class="list">${docs.map(d => {
       const n = cardsOfDoc(d.id).length;
       return `<li><a class="grow" href="#/doc/${d.id}">${KIND_ICON[d.kind] || ''} ${esc(d.title)}</a>
-        <span class="muted small">${d.highlights.length} sottolineature · ${n} flashcard</span>
+        <span class="muted small">${d.kind === 'note' ? `appunti · ${n} flashcard` : `${d.highlights.length} sottolineature · ${n} flashcard`}</span>
         <button type="button" class="doc-del" data-deldoc="${d.id}" title="Elimina documento">🗑 Elimina</button></li>`;
     }).join('')}</ul>` : `<div class="empty">Nessun documento. Carica un PDF o un Word, oppure incolla il testo.</div>`}
+    <div class="card notes-card">
+      <h2 style="margin-top:0">🗒️ Appunti</h2>
+      <p class="muted small">Un file di appunti tuo, da scrivere qui: si salva da solo mentre scrivi. Poi puoi farci le flashcard come con gli altri documenti.</p>
+      <div class="row"><button type="button" class="primary" id="new-note">＋ Nuovo file di appunti</button></div>
+    </div>
     <div class="card">
       <h2 style="margin-top:0">Carica un file</h2>
       <p class="muted small">PDF (anche scansionati) e Word si aprono così come sono: sottolinei direttamente sul file.</p>
@@ -285,6 +290,11 @@ function viewSubject(id) {
       <button class="link danger" id="del">Elimina materia</button>
     </div>`;
   document.getElementById('review').onclick = () => go('#/ripasso/materia/' + id);
+  document.getElementById('new-note').onclick = () => {
+    const date = new Date().toLocaleDateString('it-IT', { day: 'numeric', month: 'long' });
+    const d = newDoc(id, 'note', `Appunti ${date}`, { html: '' });
+    save(); go('#/doc/' + d.id);
+  };
   $app.querySelectorAll('[data-deldoc]').forEach(b => b.onclick = () => {
     if (deleteDoc(doc(b.dataset.deldoc))) viewSubject(id);
   });
@@ -367,7 +377,8 @@ function viewDoc(id, tab, extra, extra2) {
   const d = doc(id);
   const s = subject(d.subjectId);
   const n = cardsOfDoc(id).length;
-  const tabs = [['testo', d.kind === 'pdf' ? 'PDF' : 'Testo'], ['parole', `Parole chiave (${d.highlights.length})`], ['flashcard', `Flashcard (${n})`]];
+  const tabs = d.kind === 'note' ? [['testo', 'Appunti'], ['flashcard', `Flashcard (${n})`]]
+    : [['testo', d.kind === 'pdf' ? 'PDF' : 'Testo'], ['parole', `Parole chiave (${d.highlights.length})`], ['flashcard', `Flashcard (${n})`]];
   $app.innerHTML = `
     <div class="doc-head"><a href="#/materia/${s.id}" class="small" title="Torna a ${esc(s.name)}">← ${esc(s.name)}</a>
     <h1 title="${esc(d.title)}">${KIND_ICON[d.kind] || ''} ${esc(d.title)}</h1></div>
@@ -380,7 +391,83 @@ function viewDoc(id, tab, extra, extra2) {
   if (tab === 'flashcard') return tabCards(d, $tab);
   if (tab === 'modifica') return tabEdit(d, $tab);
   if (d.kind === 'pdf') return tabPdf(d, $tab, Number(extra) || 0, extra2);
+  if (d.kind === 'note') return tabNote(d, $tab);
   return tabText(d, $tab);
+}
+
+/* ---------- Appunti: un file scritto da te, per materia (si salva da solo) ---------- */
+// Tengo solo la formattazione dell'editor (niente attributi, script o stili incollati da fuori).
+const NOTE_TAGS = new Set(['P', 'DIV', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'MARK', 'H2', 'H3', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'HR']);
+function cleanNoteHtml(html) {
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  const walk = el => [...el.childNodes].forEach(n => {
+    if (n.nodeType === 3) return;
+    if (n.nodeType !== 1 || /^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|TEMPLATE|SVG|MATH)$/i.test(n.tagName)) { n.remove(); return; }
+    walk(n);
+    if (!NOTE_TAGS.has(n.tagName)) { n.replaceWith(...n.childNodes); return; }
+    [...n.attributes].forEach(a => n.removeAttribute(a.name));
+  });
+  walk(doc.body);
+  return doc.body.innerHTML;
+}
+
+function tabNote(d, $tab) {
+  const tool = (cmd, label, title, arg) => `<button type="button" data-cmd="${cmd}"${arg ? ` data-arg="${arg}"` : ''} title="${title}" aria-label="${title}">${label}</button>`;
+  $tab.innerHTML = `
+    <div class="note-toolbar" role="toolbar" aria-label="Formattazione">
+      ${tool('formatBlock', 'Titolo', 'Titolo', 'H2')}${tool('formatBlock', 'Sottotitolo', 'Sottotitolo', 'H3')}${tool('formatBlock', 'Testo', 'Testo normale', 'P')}
+      <span class="note-sep"></span>
+      ${tool('bold', '<b>G</b>', 'Grassetto (Cmd+B)')}${tool('italic', '<i>C</i>', 'Corsivo (Cmd+I)')}${tool('underline', '<u>S</u>', 'Sottolineato (Cmd+U)')}${tool('mark', '🖍', 'Evidenzia')}
+      <span class="note-sep"></span>
+      ${tool('insertUnorderedList', '• Elenco', 'Elenco puntato')}${tool('insertOrderedList', '1. Elenco', 'Elenco numerato')}
+      ${tool('removeFormat', '⌫ Formato', 'Togli la formattazione')}
+      <span class="muted small note-status" id="note-status"></span>
+    </div>
+    <div class="card note-editor doc-scroll" id="note-ed" contenteditable="true" spellcheck="true" data-placeholder="Scrivi qui i tuoi appunti…"></div>`;
+  const ed = document.getElementById('note-ed'), st = document.getElementById('note-status');
+  ed.innerHTML = cleanNoteHtml(d.html || '');
+  fitToScreen(ed);
+  try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) { /* ok */ }
+
+  let timer = null;
+  const store = () => {
+    clearTimeout(timer); timer = null;
+    const html = ed.innerHTML === '<br>' ? '' : ed.innerHTML;
+    if (html === d.html) return;
+    d.html = html;
+    d.text = ed.innerText.replace(/\n{3,}/g, '\n\n').trim();
+    if (typeof chatDocCache !== 'undefined') chatDocCache.delete(d.id); // la chat legge la versione nuova
+    save({ undo: false });
+    st.textContent = '✓ Salvato';
+  };
+  ed.addEventListener('input', () => { st.textContent = 'Sto salvando…'; clearTimeout(timer); timer = setTimeout(store, 600); });
+  ed.addEventListener('blur', () => { if (timer) store(); });
+  window.addEventListener('pagehide', () => { if (timer) store(); }, { once: true });
+  window.addEventListener('hashchange', () => { if (timer) store(); }, { once: true });
+
+  // Incollo solo il testo (niente stili o cose strane dalle pagine web), a capo compresi.
+  ed.addEventListener('paste', e => {
+    e.preventDefault();
+    const t = (e.clipboardData || window.clipboardData).getData('text/plain');
+    document.execCommand('insertText', false, t);
+  });
+  $tab.querySelector('.note-toolbar').addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); }); // non perdere la selezione
+  $tab.querySelector('.note-toolbar').addEventListener('click', e => {
+    const b = e.target.closest('[data-cmd]');
+    if (!b) return;
+    ed.focus();
+    if (b.dataset.cmd === 'mark') {
+      // Evidenziatore: se la selezione è già evidenziata la tolgo, altrimenti la metto.
+      const sel = window.getSelection();
+      if (!sel.rangeCount || sel.isCollapsed) { toast('Seleziona prima il testo da evidenziare'); return; }
+      const inMark = n => (n.nodeType === 1 ? n : n.parentElement).closest('mark');
+      const m = inMark(sel.anchorNode);
+      if (m && ed.contains(m)) m.replaceWith(...m.childNodes);
+      else { const r = sel.getRangeAt(0), mk = document.createElement('mark'); mk.appendChild(r.extractContents()); r.insertNode(mk); sel.removeAllRanges(); }
+    } else document.execCommand(b.dataset.cmd, false, b.dataset.arg ? `<${b.dataset.arg}>` : null);
+    ed.dispatchEvent(new Event('input'));
+  });
+  if (!d.html) ed.focus();
 }
 
 function updateTabCounts(d) {
@@ -415,6 +502,7 @@ function markRanges(root, highlights) {
 }
 
 async function fillReading(d, $el) {
+  if (d.kind === 'note') { $el.innerHTML = cleanNoteHtml(d.html || ''); return true; }
   if (d.kind === 'word') {
     const html = await IDB.get('html:' + d.id);
     if (html == null) { $el.innerHTML = '<div class="empty">Il file Word non è più in questo browser. Reimporta un backup o ricaricalo.</div>'; return false; }
@@ -909,7 +997,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal()
 function openDocModal(d, page) {
   openModal(async body => {
     if (d.kind === 'pdf') await mountPdfViewer(d, body, { focusPage: page || 1 });
-    else { body.classList.add('reading'); if (d.kind === 'word') body.classList.add('word-doc'); fillReading(d, body); }
+    else { body.classList.add('reading'); if (d.kind === 'word' || d.kind === 'note') body.classList.add('word-doc'); fillReading(d, body); }
   }, d.title + (d.kind === 'pdf' && page ? ` · pagina ${page}` : ''));
 }
 
@@ -990,7 +1078,7 @@ function tabCards(d, $tab, editingId) {
     refViewer = null;
     if (isPdf) {
       mountPdfViewer(d, ref, { onCrop: onRefCrop, remember: true }).then(v => { refViewer = v; covRefresh(d); });
-    } else { ref.classList.add('reading'); if (d.kind === 'word') ref.classList.add('word-doc'); fillReading(d, ref); }
+    } else { ref.classList.add('reading'); if (d.kind === 'word' || d.kind === 'note') ref.classList.add('word-doc'); fillReading(d, ref); }
   }
   if (refViewer) refViewer.setZoneMode(false);
   if (isPdf) {
