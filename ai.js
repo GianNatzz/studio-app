@@ -166,6 +166,7 @@ async function pageImageBlock(pdf, n) {
 // cut (facoltativo): { fromY, toY } per tenere solo un paragrafo: sulla prima pagina dal suo titolo in giù,
 // sull'ultima fino al titolo successivo (toY null = tutta la pagina). Valori 0..1 dall'alto della pagina.
 async function docContentForAI(d, from, to, onStatus, cut) {
+  if (d.kind === 'note') return noteContentForAI(d);
   if (d.kind !== 'pdf') {
     let text = d.text || '';
     if (d.kind === 'word' && !text) text = htmlToText(await IDB.get('html:' + d.id) || '');
@@ -203,6 +204,84 @@ async function docContentForAI(d, from, to, onStatus, cut) {
     }
   }
   return { blocks, images };
+}
+
+// Appunti: testo (con tabelle, schemi e testo letto nelle foto) + parole chiave; con la chiave API anche le foto vere.
+async function noteContentForAI(d) {
+  const kws = typeof noteKeywords === 'function' ? noteKeywords(d).map(k => k.text) : [];
+  const blocks = [{ type: 'text', text: `<appunti_dello_studente titolo="${d.title}">\n${d.text || ''}\n</appunti_dello_studente>` +
+    (kws.length ? `\n<parole_chiave_sottolineate>${kws.join(' | ')}</parole_chiave_sottolineate>` : '') }];
+  let images = 0;
+  if (aiMode() !== 'ponte') {
+    for (const id of (d.imgs || []).slice(0, 12)) {
+      const url = await IDB.get(imgKey(d.id, id));
+      if (!url || !/^data:image\/(jpeg|png|webp|gif);base64,/.test(url)) continue;
+      const [head, data] = url.split(',');
+      blocks.push({ type: 'text', text: `Foto ${++images} degli appunti:` });
+      blocks.push({ type: 'image', source: { type: 'base64', media_type: head.slice(5, head.indexOf(';')), data } });
+    }
+  }
+  return { blocks, images };
+}
+
+/* ---------- Schemi e tabelle su misura dagli appunti ---------- */
+const VISUAL_SCHEMAS = {
+  table: { type: 'object', properties: { title: { type: 'string' }, headers: { type: 'array', items: { type: 'string' } },
+    rows: { type: 'array', items: { type: 'array', items: { type: 'string' } } } }, required: ['title', 'headers', 'rows'], additionalProperties: false },
+  map: { type: 'object', properties: { title: { type: 'string' },
+    nodes: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'], additionalProperties: false } },
+    edges: { type: 'array', items: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, label: { type: 'string' } }, required: ['from', 'to', 'label'], additionalProperties: false } } },
+    required: ['title', 'nodes', 'edges'], additionalProperties: false },
+  tree: { type: 'object', properties: { title: { type: 'string' },
+    nodes: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, parent: { type: 'string' } }, required: ['id', 'text', 'parent'], additionalProperties: false } } },
+    required: ['title', 'nodes'], additionalProperties: false },
+  steps: { type: 'object', properties: { title: { type: 'string' }, steps: { type: 'array', items: { type: 'string' } } }, required: ['title', 'steps'], additionalProperties: false }
+};
+const VISUAL_HOW = {
+  table: 'una TABELLA di confronto o riepilogo: intestazioni = cosa si confronta, righe = gli elementi; celle brevi (parole chiave, numeri, formule con = e →).',
+  map: 'una MAPPA CONCETTUALE: 4-14 riquadri (text breve, max 8 parole) e frecce from→to con label brevissima che dice il legame (es. "comprende", "causa", "si divide in"; vuota se ovvia). id brevi tipo "a","b".',
+  tree: 'uno SCHEMA AD ALBERO: un nodo radice (parent "") col concetto principale, poi rami e sottorami (parent = id del padre); testi brevi, max 8 parole; al massimo 4 livelli.',
+  steps: 'uno SCHEMA A PASSAGGI: la sequenza ordinata (fasi, procedimento, cause → effetti), 3-10 passaggi brevi.'
+};
+async function aiNoteVisual(d, kind, wish, picked) {
+  const system = `Sei il tutor di uno studente universitario italiano. Crei ${VISUAL_HOW[kind]}
+Regole:
+- Usa SOLO le informazioni presenti negli appunti dello studente (o nella parte selezionata). Non inventare.
+- Scrivi in italiano, compresso come fa lo studente: parole chiave, = e →, numeri sempre presenti.
+- title: titolo breve dello schema.
+- Se lo studente chiede qualcosa di preciso, fai esattamente quello.`;
+  const { blocks } = await noteContentForAI(d);
+  if (picked) blocks.push({ type: 'text', text: `<parte_selezionata>\n${picked}\n</parte_selezionata>\nUsa questa parte (il resto degli appunti solo come contesto).` });
+  blocks.push({ type: 'text', text: wish ? `Richiesta dello studente: ${wish}` : 'Crea lo schema più utile per studiare questi appunti.' });
+  const r = await aiJson({ system, content: blocks, schema: VISUAL_SCHEMAS[kind], effort: 'medium', maxTokens: 16000 });
+  const title = String(r.title || '').trim();
+  if (kind === 'table') {
+    const w = Math.max(1, (r.headers || []).length, ...(r.rows || []).map(x => x.length));
+    const fix = row => Array.from({ length: w }, (_, i) => String(row[i] == null ? '' : row[i]));
+    const table = [fix(r.headers || []), ...(r.rows || []).map(fix)];
+    if (table.length < 2) throw new Error('Claude non ha trovato abbastanza informazioni per una tabella.');
+    return { title, table };
+  }
+  let schema;
+  if (kind === 'steps') schema = { type: 'steps', title, items: r.steps || [] };
+  if (kind === 'map') {
+    const nodes = (r.nodes || []).map((n, i) => ({ id: String(n.id || i).replace(/[^a-z0-9]/gi, '') || 'n' + i, t: n.text }));
+    const ids = new Map((r.nodes || []).map((n, i) => [String(n.id), nodes[i].id]));
+    const edges = (r.edges || []).filter(e => ids.has(String(e.from)) && ids.has(String(e.to))).map(e => ({ a: ids.get(String(e.from)), b: ids.get(String(e.to)), t: e.label || '' }));
+    schema = { type: 'map', title, nodes: autoLayoutMap(nodes, edges), edges };
+  }
+  if (kind === 'tree') {
+    const ns = (r.nodes || []).map(n => ({ id: String(n.id), t: n.text, p: String(n.parent || ''), c: [] }));
+    const byId = new Map(ns.map(n => [n.id, n]));
+    let roots = [];
+    ns.forEach(n => { const p = n.p && n.p !== n.id && byId.get(n.p); if (p) p.c.push(n); else roots.push(n); });
+    const strip = n => ({ t: n.t, c: n.c.map(strip) });
+    const root = roots.length === 1 ? strip(roots[0]) : { t: title || 'Schema', c: roots.map(strip) };
+    schema = { type: 'tree', title: roots.length === 1 ? title : '', root };
+  }
+  const ok = schemaParse(schema);
+  if (!ok) throw new Error('Claude non ha trovato abbastanza informazioni per questo schema.');
+  return { title, schema: ok };
 }
 
 const CARDS_SCHEMA = {

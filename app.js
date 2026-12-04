@@ -173,7 +173,7 @@ function cardsOfSubject(subjectId) {
 function fileIsUsed() {
   const docs = new Set(db.docs.map(d => d.id));
   const hls = new Set(db.docs.flatMap(d => d.highlights.map(h => h.id)).filter(Boolean));
-  const imgs = new Set(db.cards.flatMap(c => [...(c.qImgs || []), ...(c.aImgs || [])]));
+  const imgs = new Set([...db.cards.flatMap(c => [...(c.qImgs || []), ...(c.aImgs || [])]), ...db.docs.flatMap(d => d.imgs || [])]);
   return k => {
     const [type, docId, extra] = String(k).split(':');
     return docs.has(docId) && !(type === 'thumb' && !hls.has(extra)) && !(type === 'img' && !imgs.has(extra));
@@ -379,7 +379,7 @@ function viewDoc(id, tab, extra, extra2) {
   const d = doc(id);
   const s = subject(d.subjectId);
   const n = cardsOfDoc(id).length;
-  const tabs = d.kind === 'note' ? [['testo', 'Appunti'], ['flashcard', `Flashcard (${n})`]]
+  const tabs = d.kind === 'note' ? [['testo', 'Appunti'], ['parole', `Parole chiave (${noteKwCount(d)})`], ['flashcard', `Flashcard (${n})`]]
     : [['testo', d.kind === 'pdf' ? 'PDF' : 'Testo'], ['parole', `Parole chiave (${d.highlights.length})`], ['flashcard', `Flashcard (${n})`]];
   $app.innerHTML = `
     <div class="doc-head"><a href="#/materia/${s.id}" class="small" title="Torna a ${esc(s.name)}">← ${esc(s.name)}</a>
@@ -398,83 +398,11 @@ function viewDoc(id, tab, extra, extra2) {
 }
 
 /* ---------- Appunti: un file scritto da te, per materia (si salva da solo) ---------- */
-// Tengo solo la formattazione dell'editor (niente attributi, script o stili incollati da fuori).
-const NOTE_TAGS = new Set(['P', 'DIV', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'MARK', 'H2', 'H3', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'HR']);
-function cleanNoteHtml(html) {
-  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
-  const walk = el => [...el.childNodes].forEach(n => {
-    if (n.nodeType === 3) return;
-    if (n.nodeType !== 1 || /^(SCRIPT|STYLE|IFRAME|OBJECT|EMBED|TEMPLATE|SVG|MATH)$/i.test(n.tagName)) { n.remove(); return; }
-    walk(n);
-    if (!NOTE_TAGS.has(n.tagName)) { n.replaceWith(...n.childNodes); return; }
-    [...n.attributes].forEach(a => n.removeAttribute(a.name));
-  });
-  walk(doc.body);
-  return doc.body.innerHTML;
-}
-
-function tabNote(d, $tab) {
-  const tool = (cmd, label, title, arg) => `<button type="button" data-cmd="${cmd}"${arg ? ` data-arg="${arg}"` : ''} title="${title}" aria-label="${title}">${label}</button>`;
-  $tab.innerHTML = `
-    <div class="note-toolbar" role="toolbar" aria-label="Formattazione">
-      ${tool('formatBlock', 'Titolo', 'Titolo', 'H2')}${tool('formatBlock', 'Sottotitolo', 'Sottotitolo', 'H3')}${tool('formatBlock', 'Testo', 'Testo normale', 'P')}
-      <span class="note-sep"></span>
-      ${tool('bold', '<b>G</b>', 'Grassetto (Cmd+B)')}${tool('italic', '<i>C</i>', 'Corsivo (Cmd+I)')}${tool('underline', '<u>S</u>', 'Sottolineato (Cmd+U)')}${tool('mark', '🖍', 'Evidenzia')}
-      <span class="note-sep"></span>
-      ${tool('insertUnorderedList', '• Elenco', 'Elenco puntato')}${tool('insertOrderedList', '1. Elenco', 'Elenco numerato')}
-      ${tool('removeFormat', '⌫ Formato', 'Togli la formattazione')}
-      <span class="muted small note-status" id="note-status"></span>
-    </div>
-    <div class="card note-editor doc-scroll" id="note-ed" contenteditable="true" spellcheck="true" data-placeholder="Scrivi qui i tuoi appunti…"></div>`;
-  const ed = document.getElementById('note-ed'), st = document.getElementById('note-status');
-  ed.innerHTML = cleanNoteHtml(d.html || '');
-  fitToScreen(ed);
-  try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) { /* ok */ }
-
-  let timer = null;
-  const store = () => {
-    clearTimeout(timer); timer = null;
-    const html = ed.innerHTML === '<br>' ? '' : ed.innerHTML;
-    if (html === d.html) return;
-    d.html = html;
-    d.text = ed.innerText.replace(/\n{3,}/g, '\n\n').trim();
-    if (typeof chatDocCache !== 'undefined') chatDocCache.delete(d.id); // la chat legge la versione nuova
-    save({ undo: false });
-    st.textContent = '✓ Salvato';
-  };
-  ed.addEventListener('input', () => { st.textContent = 'Sto salvando…'; clearTimeout(timer); timer = setTimeout(store, 600); });
-  ed.addEventListener('blur', () => { if (timer) store(); });
-  window.addEventListener('pagehide', () => { if (timer) store(); }, { once: true });
-  window.addEventListener('hashchange', () => { if (timer) store(); }, { once: true });
-
-  // Incollo solo il testo (niente stili o cose strane dalle pagine web), a capo compresi.
-  ed.addEventListener('paste', e => {
-    e.preventDefault();
-    const t = (e.clipboardData || window.clipboardData).getData('text/plain');
-    document.execCommand('insertText', false, t);
-  });
-  $tab.querySelector('.note-toolbar').addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); }); // non perdere la selezione
-  $tab.querySelector('.note-toolbar').addEventListener('click', e => {
-    const b = e.target.closest('[data-cmd]');
-    if (!b) return;
-    ed.focus();
-    if (b.dataset.cmd === 'mark') {
-      // Evidenziatore: se la selezione è già evidenziata la tolgo, altrimenti la metto.
-      const sel = window.getSelection();
-      if (!sel.rangeCount || sel.isCollapsed) { toast('Seleziona prima il testo da evidenziare'); return; }
-      const inMark = n => (n.nodeType === 1 ? n : n.parentElement).closest('mark');
-      const m = inMark(sel.anchorNode);
-      if (m && ed.contains(m)) m.replaceWith(...m.childNodes);
-      else { const r = sel.getRangeAt(0), mk = document.createElement('mark'); mk.appendChild(r.extractContents()); r.insertNode(mk); sel.removeAllRanges(); }
-    } else document.execCommand(b.dataset.cmd, false, b.dataset.arg ? `<${b.dataset.arg}>` : null);
-    ed.dispatchEvent(new Event('input'));
-  });
-  if (!d.html) ed.focus();
-}
+// L'editor degli appunti è in notes.js (tabNote, cleanNoteHtml, schemi, foto, parole chiave).
 
 function updateTabCounts(d) {
   const a = document.querySelector(`.tabs a[href="#/doc/${d.id}/parole"]`);
-  if (a) a.textContent = `Parole chiave (${d.highlights.length})`;
+  if (a) a.textContent = `Parole chiave (${d.kind === 'note' ? noteKwCount(d) : d.highlights.length})`;
 }
 
 /* Testo e Word: le sottolineature sono posizioni (in caratteri) nel testo del documento. */
@@ -504,7 +432,7 @@ function markRanges(root, highlights) {
 }
 
 async function fillReading(d, $el) {
-  if (d.kind === 'note') { $el.innerHTML = cleanNoteHtml(d.html || ''); return true; }
+  if (d.kind === 'note') { $el.innerHTML = cleanNoteHtml(d.html || ''); renderSchemas($el); hydrateImgs($el); return true; }
   if (d.kind === 'word') {
     const html = await IDB.get('html:' + d.id);
     if (html == null) { $el.innerHTML = '<div class="empty">Il file Word non è più in questo browser. Reimporta un backup o ricaricalo.</div>'; return false; }
@@ -778,6 +706,7 @@ function applyHighlight() {
     if (rs.length) ask = { text: s0.toString(), rect: rs[rs.length - 1], page: pg ? Number(pg.dataset.page) : null };
   }
   setTimeout(() => ask && offerAsk(ask.text, ask.rect, ask.page), 0);
+  if (currentReading.kind === 'note') { currentReading.highlight(); return; }
   if (currentReading.kind === 'pdf') {
     highlightPdfSelection(currentReading.viewer);
     currentReading.rerender();
@@ -818,6 +747,7 @@ function contextOf(text, h) {
 }
 
 function tabKeywords(d, $tab) {
+  if (d.kind === 'note') return tabNoteKeywords(d, $tab);
   if (!d.highlights.length) {
     $tab.innerHTML = `<div class="empty">Nessuna sottolineatura. Vai su <a href="#/doc/${d.id}/testo">${d.kind === 'pdf' ? 'PDF' : 'Testo'}</a> e sottolinea.</div>`;
     return;
@@ -976,7 +906,7 @@ function hydrateImgs(root) {
 }
 // Clic su un'immagine di una flashcard: la apro grande.
 document.addEventListener('click', e => {
-  const img = e.target.closest('img.card-img');
+  const img = e.target.closest('img.card-img, .reading img.note-img');
   if (img && img.src && !img.closest('.modal')) openModal(m => { m.innerHTML = `<img src="${img.src}" class="zoom-img" alt="">`; });
 });
 
