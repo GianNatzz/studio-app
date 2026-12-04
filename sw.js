@@ -3,8 +3,8 @@
    - File dell'app: prima provo internet (così ricevi subito gli aggiornamenti), se manca uso la copia.
    - Librerie (pdf.js, riconoscimento testo, ecc.): uso la copia, che non cambia mai. */
 
-const CACHE = 'studio-v4';
-const APP = ['./', 'index.html', 'styles.css', 'files.js', 'pdfview.js', 'stile.js', 'ai.js', 'app.js', 'sync.js', 'timer.js',
+const CACHE = 'studio-v5';
+const APP = ['./', 'index.html', 'styles.css', 'files.js', 'pdfview.js', 'stile.js', 'ai.js', 'app.js', 'sync.js', 'timer.js', 'theme.js',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const LIBS = [
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',

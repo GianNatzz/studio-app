@@ -21,6 +21,7 @@ function load() {
   }
 }
 let db = load();
+if (typeof themeApply === 'function') themeApply(); // il tema scelto è nei dati (uguale su Mac e telefono)
 
 /* ---------- Annulla (torna indietro di un passo) ----------
    Prima di ogni salvataggio teniamo da parte lo stato precedente. */
@@ -52,6 +53,7 @@ function replaceDb(data) {
   lastSaved = JSON.stringify(db);
   localStorage.setItem(STORAGE_KEY, lastSaved);
   undoStack.length = 0;
+  if (typeof themeApply === 'function') themeApply();
   updateNav();
   updateUndo();
   refreshView();
@@ -1622,12 +1624,35 @@ function renderAiResults(d, $tab) {
 }
 
 /* ---------- Impostazioni ---------- */
+// Tema: Automatico (come il Mac) / Chiaro / Scuro. La logica è in theme.js.
+function themeCardHtml() {
+  const m = themeMode(), sys = systemDark() ? 'scuro' : 'chiaro';
+  const dev = /iPhone|iPad|Android/.test(navigator.userAgent) ? 'telefono' : 'Mac';
+  const b = (v, t) => `<button type="button" data-theme-set="${v}" class="${m === v ? 'on' : ''}" aria-pressed="${m === v}">${t}</button>`;
+  const note = m === 'auto'
+    ? `Segue il ${dev}: ora è <b>${sys}</b>.`
+    : `Scelto a mano: quando il ${dev} cambia tema da solo (es. la sera) torna Automatico.`;
+  return `<h2 style="margin-top:0">🌓 Tema</h2>
+    <div class="seg theme-pick" role="group" aria-label="Tema">${b('auto', '🖥️ Automatico')}${b('light', '☀️ Chiaro')}${b('dark', '🌙 Scuro')}</div>
+    <p class="muted small" style="margin-bottom:0">${note} La scelta vale anche sugli altri dispositivi.</p>`;
+}
+function wireThemeCard() {
+  document.querySelectorAll('[data-theme-set]').forEach(btn => btn.onclick = () => {
+    themeSet(btn.dataset.themeSet);
+    refreshThemeCard();
+  });
+}
+function refreshThemeCard() {
+  const c = document.getElementById('theme-card');
+  if (c) { c.innerHTML = themeCardHtml(); wireThemeCard(); }
+}
 function viewSettings() {
   const key = aiKey(), mode = aiMode();
   $app.innerHTML = `
     <a href="#/" class="small">← Home</a>
     <h1>⚙︎ Impostazioni</h1>
     <p><a href="#/backup">💾 Backup (salva o ripristina tutti i dati) →</a></p>
+    <div class="card" id="theme-card">${themeCardHtml()}</div>
     ${typeof syncCardHtml === 'function' ? syncCardHtml() : ''}
     ${typeof pomoSettingsHtml === 'function' ? pomoSettingsHtml() : ''}
     <div class="card">
@@ -1662,6 +1687,7 @@ function viewSettings() {
       <textarea id="style" class="big" placeholder="Esempio:&#10;DOMANDA: Cos'è il patrimonio netto?&#10;RISPOSTA: È la differenza tra attività e passività.">${esc(aiStyleNotes())}</textarea>
       <div class="row" style="margin-top:10px"><button class="primary" id="style-save">Salva</button><span class="muted small" id="style-status"></span></div>
     </div>`;
+  wireThemeCard();
   if (typeof wireSyncCard === 'function') wireSyncCard();
   if (typeof wirePomoSettings === 'function') wirePomoSettings();
   const $ks = document.getElementById('k-status');

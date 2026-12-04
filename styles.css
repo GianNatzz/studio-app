@@ -10,21 +10,24 @@
   --ok: #15803d;
   --bad: #b91c1c;
   --radius: 14px;
+  color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #111118;
-    --card: #1b1b25;
-    --text: #ececf3;
-    --muted: #9a9ab0;
-    --line: #2c2c3a;
-    --accent: #8b85ff;
-    --accent-soft: #24234a;
-    --mark: #6b5a12;
-    --ok: #4ade80;
-    --bad: #f87171;
-  }
+/* Tema scuro: lo decide theme.js (Automatico come il Mac, oppure scelto in ⚙︎ Impostazioni) */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111118;
+  --card: #1b1b25;
+  --text: #ececf3;
+  --muted: #9a9ab0;
+  --line: #2c2c3a;
+  --accent: #8b85ff;
+  --accent-soft: #24234a;
+  --mark: #6b5a12;
+  --ok: #4ade80;
+  --bad: #f87171;
 }
+.theme-pick { display: flex; width: 100%; margin: 6px 0 4px; }
+.theme-pick button { flex: 1; padding: 8px 6px; white-space: nowrap; }
 * { box-sizing: border-box; }
 body {
   margin: 0;
