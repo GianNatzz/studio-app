@@ -1,6 +1,9 @@
 # Studio App
 
 Web app personale di studio (HTML/CSS/JS puro, nessuna build). Online su https://studio-app-q6ac.netlify.app (Netlify pubblica da sola ogni push su main di GitHub). **Piano gratuito: ogni push = 15 dei 300 crediti mensili → fare commit locali e `git push` solo quando l'utente dice "carica su Netlify" / "aggiorna il sito".** Per provare in locale: http://localhost:8000 (sul telefono, stessa Wi-Fi: http://<IP del Mac>:8000). Si apre con `python3 -m http.server 8000` nella cartella.
+## Repository pubblica
+Il codice è pubblico su GitHub. Prima di ogni push: controlla che non ci siano chiavi API, password o dati personali nei file modificati. Se aggiungi o cambi una funzione importante, aggiorna il README.md (sezione "Cosa fa").
+
 I dati stanno nel `localStorage` del browser (chiave `studio-app-v1`); i file (PDF, HTML dei Word, OCR, miniature) in IndexedDB (`files.js`). Il backup si fa da "Backup" (export/import JSON, include i file).
 Sincronizzazione (`sync.js`): Supabase (progetto yxqrxgpwhjoljirdulav, tabella `studio` con tutto il db in `data`, bucket `files` con i file IDB in `<user_id>/<chiave con : → __>.bin|.json`). Vince la copia con `db.updatedAt` più recente. L'app è una PWA (`sw.js`, `manifest.webmanifest`): funziona offline; i file dell'app sono network-first, le librerie CDN cache-first.
 
