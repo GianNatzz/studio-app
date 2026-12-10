@@ -1,0 +1,238 @@
+/* ============================================================
+   Stile "Liquid Glass": vetro traslucido, barre che galleggiano, angoli morbidi.
+   Si appoggia sopra styles.css: togli questo file e torna lo stile di prima.
+   ============================================================ */
+:root {
+  --bg: #EDEFFF;
+  --card: rgba(255, 255, 255, .58);
+  --glass: rgba(255, 255, 255, .55);
+  --glass2: rgba(255, 255, 255, .88);
+  --seg: rgba(120, 120, 140, .16);
+  --edge: rgba(255, 255, 255, .85);
+  --edge2: rgba(255, 255, 255, .25);
+  --text: #121218;
+  --muted: #45455A;
+  --line: rgba(20, 20, 40, .12);
+  --accent: #4338CA;          /* testo e link */
+  --fill: #4F46E5;            /* pulsanti pieni, badge */
+  --accent-soft: rgba(79, 70, 229, .12);
+  --warn: #9A3D00;
+  --warn-bg: rgba(255, 170, 90, .30);
+  --sh: rgba(40, 30, 120, .18);
+  --b1: #FF9FC8; --b2: #7ED6FF; --b3: #A89CFF; --b4: #FFD37A;
+  --blur: blur(28px) saturate(180%);
+  --radius: 22px;
+}
+:root[data-theme="dark"] {
+  --bg: #0B0C18;
+  --card: rgba(30, 30, 46, .62);
+  --glass: rgba(30, 30, 46, .58);
+  --glass2: rgba(255, 255, 255, .16);
+  --seg: rgba(160, 160, 190, .18);
+  --edge: rgba(255, 255, 255, .22);
+  --edge2: rgba(255, 255, 255, .06);
+  --text: #F4F4F8;
+  --muted: #BDBDD0;
+  --line: rgba(255, 255, 255, .12);
+  --accent: #B3B0FF;
+  --fill: #5550EE;
+  --accent-soft: rgba(140, 136, 255, .18);
+  --warn: #FFC48F;
+  --warn-bg: rgba(255, 140, 40, .18);
+  --sh: rgba(0, 0, 0, .5);
+  --b1: #7A2E78; --b2: #13607E; --b3: #4A34C8; --b4: #7A5512;
+}
+
+/* Sfondo vivido che si vede attraverso il vetro */
+body { background: var(--bg); -webkit-font-smoothing: antialiased; }
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(circle at 10% 5%, var(--b1) 0, transparent 40%),
+    radial-gradient(circle at 95% 25%, var(--b2) 0, transparent 42%),
+    radial-gradient(circle at 10% 75%, var(--b3) 0, transparent 45%),
+    radial-gradient(circle at 92% 98%, var(--b4) 0, transparent 40%),
+    var(--bg);
+}
+
+/* Il materiale vetro */
+.topbar, .tabbar, .card, .list li, .pdf-toolbar, .pomo, .pomo-menu, .chat-fab, .chat-panel,
+.modal-box, .cov-pop, .sum-wrap.open .sum-box, .note-pop, .note-tools, .kw-note.open .kw-list,
+#toast, .ask-sel, .note-toolbar, .ref-doc {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+  border: none;
+  box-shadow: inset 0 1px 0 var(--edge), inset 0 -1px 0 var(--edge2), 0 10px 30px -12px var(--sh);
+}
+.pomo-menu, .chat-panel, .modal-box, .cov-pop, .sum-wrap.open .sum-box, .note-pop, .note-tools, .kw-note.open .kw-list {
+  background: var(--glass2);
+}
+:root[data-theme="dark"] .pomo-menu, :root[data-theme="dark"] .chat-panel, :root[data-theme="dark"] .modal-box,
+:root[data-theme="dark"] .cov-pop, :root[data-theme="dark"] .sum-wrap.open .sum-box, :root[data-theme="dark"] .note-pop,
+:root[data-theme="dark"] .note-tools, :root[data-theme="dark"] .kw-note.open .kw-list { background: rgba(32, 32, 50, .86); }
+.sum-head { background: transparent; }
+
+/* Barra in alto: una pillola sospesa */
+.topbar {
+  top: 8px; margin: 8px 12px 0; border-radius: 999px;
+  padding: 8px 10px 8px 20px; padding-top: 8px;
+}
+@supports (padding: env(safe-area-inset-top)) { .topbar { margin-top: calc(8px + env(safe-area-inset-top)); } }
+.brand { letter-spacing: .2px; }
+.topbar nav a { color: var(--accent); }
+body.focus-mode .topbar { background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* Titoli grandi, spazi ariosi */
+h1 { font-size: 30px; line-height: 1.2; font-weight: 700; letter-spacing: .2px; }
+h2 { font-size: 21px; font-weight: 700; }
+main { padding: 20px 16px; }
+
+/* Riquadri ed elenchi */
+.card { border-radius: 26px; padding: 18px 20px; }
+.list li { border-radius: 20px; padding: 14px 18px; margin-bottom: 10px; }
+.badge, .tb-count { background: var(--fill); color: #fff; }
+.chip { background: var(--accent-soft); color: var(--accent); }
+.today { background: var(--glass); color: var(--text); }
+.today .small { color: var(--muted); font-weight: 600; }
+.today .big { font-size: 52px; letter-spacing: -1.5px; }
+.today button.primary { background: var(--fill); color: #fff; }
+.cal-link { color: var(--accent); opacity: 1; }
+
+/* Pulsanti a pillola, con effetto lente al passaggio e "schiacciato" quando premi */
+button, .btn {
+  border: none; border-radius: 999px; padding: 10px 18px;
+  background: var(--glass2); color: var(--text);
+  box-shadow: inset 0 1px 0 var(--edge), 0 4px 14px -8px var(--sh);
+  transition: transform .3s cubic-bezier(.2, .8, .2, 1), box-shadow .3s, filter .3s, background .3s;
+}
+button:hover:not(:disabled), .btn:hover { filter: brightness(1.06) saturate(1.1); box-shadow: inset 0 1px 0 var(--edge), 0 0 0 4px var(--accent-soft), 0 10px 24px -10px var(--sh); }
+button:active:not(:disabled), .btn:active { transform: scale(.96); }
+button.primary, .btn.primary { background: var(--fill); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 10px 22px -10px var(--fill); }
+button.link { background: none; box-shadow: none; color: var(--muted); }
+button.link:hover { box-shadow: none; }
+button.danger, .doc-del { color: var(--warn); }
+button.accent-btn { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+/* Campi */
+input[type=text], input[type=email], input[type=password], input[type=number], input[type=search], textarea {
+  border: none; border-radius: 16px; background: var(--glass2); color: var(--text);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .08), 0 0 0 .5px var(--line);
+}
+input[type=text], input[type=search], input[type=email], input[type=password] { border-radius: 999px; padding-left: 16px; }
+
+/* Schede e controlli segmentati */
+.tabs { border-bottom: none; background: var(--seg); border-radius: 999px; padding: 3px; gap: 2px; display: inline-flex; max-width: 100%; }
+.tabs a { border: none !important; border-radius: 999px; color: var(--text); padding: 7px 14px; }
+.tabs a.active { background: var(--glass2); color: var(--accent); box-shadow: 0 2px 8px rgba(0, 0, 0, .12), inset 0 1px 0 var(--edge); }
+.seg { border: none; background: var(--seg); border-radius: 999px; padding: 3px; gap: 2px; overflow: visible; }
+.seg button { border-radius: 999px; background: transparent; box-shadow: none; }
+.seg button.on { background: var(--glass2); color: var(--accent); box-shadow: 0 2px 8px rgba(0, 0, 0, .12), inset 0 1px 0 var(--edge); }
+.sch-tools button.on { background: var(--fill); color: #fff; }
+
+/* Lettore PDF: barra degli strumenti di vetro, pagine bianche */
+.pdf-toolbar { border-radius: 24px; padding: 6px 8px; margin-bottom: 8px; }
+.pdf-toolbar .seg { border-radius: 999px; }
+.pdf-page { border-radius: 6px; box-shadow: 0 18px 50px -24px rgba(0, 0, 0, .45); }
+.floating, .sum-link, .range-mark span, .sch-n, .chat-msg.user { background: var(--fill); color: #fff; }
+.note-toolbar { border-radius: 22px; padding: 6px 8px; top: 4px; }
+
+/* Ripasso */
+.review .review-card { border-radius: 32px; padding: 24px 24px 26px; }
+.side-label { color: var(--accent); letter-spacing: .04em; }
+.review .answer { border-top: .5px solid var(--line); animation: glassin .45s cubic-bezier(.2, .8, .2, 1); }
+@keyframes glassin { from { opacity: 0; transform: translateY(8px); filter: blur(6px); } }
+.progress { background: var(--seg); height: 8px; }
+.progress div { background: var(--fill); border-radius: 999px; }
+.review-actions .no { background: var(--warn-bg); color: var(--warn); }
+.review-actions .yes { background: var(--fill); color: #fff; }
+.review-actions .no, .review-actions .yes { border: none; }
+.kbd { border: none; background: rgba(127, 127, 160, .22); border-radius: 8px; opacity: 1; padding: 1px 7px; }
+@media (max-width: 700px) { .review-actions { background: transparent; } }
+
+/* Finestra sovrapposta come "sheet" */
+.modal { background: rgba(10, 10, 30, .28); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.modal-box { border-radius: 28px; }
+.modal-head { border-bottom: .5px solid var(--line); }
+
+/* Chat e timer */
+.chat-fab { color: var(--text); opacity: 1; padding: 10px 18px; }
+.chat-panel { border-radius: 24px; }
+.chat-msg.assistant { background: var(--glass2); border: none; }
+.pomo { border-radius: 999px; border: none; }
+.pomo-main { border-radius: 999px 0 0 999px; }
+.pomo-toggle { border-radius: 0 999px 999px 0; }
+.pomo-menu { border-radius: 20px; }
+#toast { color: var(--text); }
+
+/* Telefono: barra in basso sospesa, staccata dai bordi */
+@media (max-width: 700px) {
+  .topbar { margin: calc(6px + env(safe-area-inset-top)) 8px 0; padding: 6px 8px 6px 16px; }
+  .tabbar {
+    left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom));
+    border-radius: 32px; padding: 6px; gap: 4px;
+  }
+  .tabbar a { border-radius: 26px; padding: 7px 0 5px; color: var(--text); transition: background .3s; }
+  .tabbar a.active { background: var(--glass2); color: var(--accent); box-shadow: inset 0 1px 0 var(--edge); }
+  .tb-count { top: 2px; }
+  body { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+  #toast { bottom: calc(100px + env(safe-area-inset-bottom)); }
+  .chat-fab { bottom: calc(94px + env(safe-area-inset-bottom)); }
+  .chat-panel { bottom: calc(90px + env(safe-area-inset-bottom)); }
+  .review-actions { bottom: calc(92px + env(safe-area-inset-bottom)); }
+  .tabs { margin-left: 0; margin-right: 0; }
+  h1 { font-size: 26px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button, .btn, .tabbar a { transition: none; }
+  button:active:not(:disabled), .btn:active { transform: none; }
+  .review .answer { animation: none; }
+}
+
+/* ---------- Leggibilità sopra il vetro: parole chiave, Chiedi a Claude, Leggi il SUM ---------- */
+:root { --chip: rgba(255, 255, 255, .84); --chip-tx: #121218; --chip-mark: #E0A800; }
+:root[data-theme="dark"] { --chip: rgba(28, 28, 44, .84); --chip-tx: #F4F4F8; --chip-mark: #FFD34D; }
+
+/* Parole chiave accanto al paragrafo: piccole pillole di vetro quasi opache, con un puntino giallo = sottolineatura */
+.kw-chip, .pdf-viewer.kw-side .kw-chip {
+  position: relative; background: var(--chip); color: var(--chip-tx);
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+  border: none; border-radius: 12px; padding: 5px 10px 5px 22px;
+  font-size: 12.5px; font-weight: 600; line-height: 1.35;
+  box-shadow: inset 0 1px 0 var(--edge), 0 4px 12px -6px var(--sh);
+  transition: transform .25s cubic-bezier(.2, .8, .2, 1), box-shadow .25s;
+}
+.kw-chip::before { content: ""; position: absolute; left: 9px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%; background: var(--chip-mark); }
+.kw-chip:hover { transform: translateX(-2px); box-shadow: inset 0 1px 0 var(--edge), 0 0 0 3px var(--accent-soft), 0 8px 18px -8px var(--sh); }
+.kw-chip.zone { background: var(--chip); color: var(--muted); border: none; }
+.kw-chip.zone::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--chip-mark); }
+.pdf-viewer.kw-side .kw-list { gap: 5px; }
+/* Telefono: la linguetta 🔑 sul margine */
+.kw-pin {
+  background: var(--chip); color: var(--chip-tx); border: none; opacity: 1;
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+  box-shadow: inset 0 1px 0 var(--edge), 0 3px 10px -4px var(--sh);
+}
+.kw-note.open .kw-list { border-radius: 16px; padding: 8px; }
+
+/* Chiedi a Claude: pillola piena, sempre leggibile sopra la pagina bianca e sopra lo sfondo */
+.chat-fab {
+  background: var(--fill); color: #fff; font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), inset 0 -1px 0 rgba(0, 0, 0, .12), 0 10px 26px -10px var(--fill), 0 2px 6px rgba(0, 0, 0, .12);
+}
+.chat-fab:hover { filter: brightness(1.08); }
+
+/* Leggi il SUM: pillola di vetro chiaro sulla pagina del PDF (la pagina è sempre bianca, anche al buio) */
+.sum-link, .sum-wrap.open .sum-link {
+  background: rgba(255, 255, 255, .62); color: #3730A3; font-weight: 700;
+  -webkit-backdrop-filter: blur(14px) saturate(180%); backdrop-filter: blur(14px) saturate(180%);
+  border: none; padding: 6px 14px;
+  box-shadow: inset 0 1px 0 #fff, inset 0 0 0 .5px rgba(67, 56, 202, .35), 0 6px 18px -8px rgba(40, 30, 120, .45);
+}
+.sum-link:hover { background: rgba(255, 255, 255, .85); box-shadow: inset 0 1px 0 #fff, inset 0 0 0 .5px rgba(67, 56, 202, .5), 0 0 0 4px rgba(79, 70, 229, .15), 0 8px 20px -8px rgba(40, 30, 120, .5); }
+.sum-wrap.open .sum-link { background: #4F46E5; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 8px 20px -8px #4F46E5; }
+.sum-wrap.open .sum-box { border-radius: 22px; border: none; }
+.sum-head { border-bottom: .5px solid var(--line); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+.sum-terms span { border-radius: 999px; padding: 3px 10px; }
+@media (prefers-reduced-motion: reduce) { .kw-chip { transition: none; } .kw-chip:hover { transform: none; } }
