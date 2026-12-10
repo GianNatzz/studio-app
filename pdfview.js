@@ -70,14 +70,17 @@ async function mountPdfViewer(d, $el, opts = {}) {
       viewer.zoom = z;
       $el.style.setProperty('--zoom', z);
       $el.classList.toggle('zoomed', z > 1);
-      pages.forEach(p => {
-        if (!p.dataset.started) return;
-        p.querySelectorAll(':scope > :not(.page-num)').forEach(n => n.remove());
-        delete p.dataset.started; delete p.dataset.done;
-        io.unobserve(p); io.observe(p);
-      });
+      pages.forEach(viewer.resetPage);
       if (sc0) sc0.scrollTop += pages[keep - 1].getBoundingClientRect().top - sc0.getBoundingClientRect().top;
       else pages[keep - 1].scrollIntoView({ block: 'start' });
+    },
+    // Toglie quello che è disegnato sulla pagina: verrà ridisegnata appena è in vista.
+    resetPage(p) {
+      if (!p.dataset.started) return;
+      p._tok = null;
+      p.querySelectorAll(':scope > :not(.page-num)').forEach(n => n.remove());
+      delete p.dataset.started; delete p.dataset.done;
+      io.unobserve(p); io.observe(p);
     },
     redraw(pageNum) { (pageNum ? [pages[pageNum - 1]] : pages).forEach(p => p && p.dataset.done && drawHighlights(d, p, opts.focusId)); },
     setZoneMode(on) { viewer.zoneMode = on; $el.classList.toggle('zone-mode', on); if (on) viewer.setWriteMode(false); },
@@ -143,6 +146,21 @@ async function mountPdfViewer(d, $el, opts = {}) {
     }
   }), { root: scroller(), rootMargin: '1200px 0px' });
   pages.forEach(p => io.observe(p));
+  // Se la pagina cambia larghezza (finestra ridimensionata, parole chiave a lato, chat…) la ridisegno:
+  // il testo invisibile che si seleziona è in pixel e resterebbe alla misura vecchia,
+  // così si sottolineerebbero parole in un altro punto.
+  if (window.ResizeObserver) {
+    let rt = null;
+    const ro = new ResizeObserver(() => {
+      clearTimeout(rt);
+      rt = setTimeout(() => {
+        if (!$el.isConnected) { ro.disconnect(); return; }
+        if ($el.classList.contains('pinching')) return;
+        pages.forEach(p => { if (p.dataset.done && Math.abs(p.clientWidth - Number(p.dataset.rw)) > 1) viewer.resetPage(p); });
+      }, 150);
+    });
+    pages.forEach(p => ro.observe(p));
+  }
   if (opts.editable) wireNotes(d, viewer);
   // SUM dei capitoli: cerco i titoli "Cap. N" in tutto il PDF (una volta sola), poi metto i pulsanti.
   if (opts.sum) {
@@ -164,7 +182,9 @@ async function mountPdfViewer(d, $el, opts = {}) {
 
 async function renderPage(pdf, d, div, opts, viewer) {
   const n = Number(div.dataset.page);
+  const tok = div._tok = {}; // se la pagina viene ridisegnata nel frattempo, questo disegno si ferma
   const page = await pdf.getPage(n);
+  if (div._tok !== tok) return;
   const base = page.getViewport({ scale: 1 });
   div.style.aspectRatio = base.width + ' / ' + base.height;
   const cssW = div.clientWidth || 600;
@@ -182,6 +202,7 @@ async function renderPage(pdf, d, div, opts, viewer) {
   div.append(hl, tl, draw);
 
   await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null }).promise;
+  if (div._tok !== tok) return;
 
   const tc = await page.getTextContent();
   const hasText = tc.items.some(i => i.str && i.str.trim());
@@ -193,7 +214,11 @@ async function renderPage(pdf, d, div, opts, viewer) {
     if (words) buildOcrLayer(tl, words, div);
     else if (opts.editable) addOcrButton(d, div, canvas, tl, opts);
   }
+  if (div._tok !== tok) return; // ridisegnata nel frattempo (zoom o nuova larghezza)
   div.dataset.done = '1';
+  div.dataset.rw = cssW;
+  // La larghezza è cambiata mentre disegnavo: ricomincio con la misura giusta.
+  if (Math.abs(div.clientWidth - cssW) > 1) { viewer.resetPage(div); return; }
   drawHighlights(d, div, opts.focusId);
   if (viewer.searchQ) drawSearch(viewer, div);
   if (opts.editable) wirePage(d, div, draw, canvas, opts, viewer);
@@ -278,7 +303,10 @@ function parasFromRects(rs) {
   const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
   const lh = med(lines.map(l => l.h));
   const gaps = lines.slice(1).map((l, i) => l.y - (lines[i].y + lines[i].h));
-  const mg = gaps.length ? Math.max(0, med(gaps)) : 0;
+  // Spazio "normale" tra due righe: guardo gli spazi più piccoli (un quarto dal basso), non la metà,
+  // perché con paragrafi corti (1-2 righe) quasi metà degli spazi sono già spazi tra paragrafi.
+  const low = a => a.slice().sort((x, y) => x - y)[a.length >> 2];
+  const mg = gaps.length ? Math.max(0, low(gaps)) : 0;
   const paras = [{ top: lines[0].y, bottom: lines[0].y + lines[0].h }];
   lines.slice(1).forEach((l, i) => {
     if (gaps[i] > mg + lh * 0.45) paras.push({ top: l.y, bottom: l.y + l.h });
