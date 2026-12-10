@@ -243,3 +243,8 @@ input[type=text], input[type=search], input[type=email], input[type=password] { 
   -webkit-backdrop-filter: none; backdrop-filter: none;
   box-shadow: 0 0 0 1px rgba(255,255,255,.35), 0 8px 22px -6px rgba(40, 30, 120, .55);
 }
+
+/* Tendina del pomodoro: sta dentro la barra di vetro, dove il browser non sfoca ciò che c'è dietro
+   (sul PDF si vedeva il testo attraverso). Quindi quasi opaca. */
+.pomo-menu { background: rgba(255, 255, 255, .97); }
+:root[data-theme="dark"] .pomo-menu { background: rgba(30, 30, 46, .97); }
