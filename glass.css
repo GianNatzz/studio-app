@@ -236,3 +236,10 @@ input[type=text], input[type=search], input[type=email], input[type=password] { 
 .sum-head { border-bottom: .5px solid var(--line); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
 .sum-terms span { border-radius: 999px; padding: 3px 10px; }
 @media (prefers-reduced-motion: reduce) { .kw-chip { transition: none; } .kw-chip:hover { transform: none; } }
+
+/* "💬 Chiedi a Claude" sopra la frase selezionata: pillola indaco piena, si legge su qualsiasi pagina */
+.ask-sel {
+  background: var(--fill); color: #fff; font-weight: 600;
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.35), 0 8px 22px -6px rgba(40, 30, 120, .55);
+}
